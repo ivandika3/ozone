@@ -29,7 +29,9 @@ import org.apache.hadoop.ozone.om.exceptions.OMException;
 import org.apache.hadoop.ozone.om.exceptions.OMException.ResultCodes;
 import org.apache.hadoop.ozone.om.ha.OMService;
 import org.apache.hadoop.ozone.om.ha.OMServiceManager;
+import org.apache.hadoop.ozone.om.helpers.OmBatchReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
+import org.apache.hadoop.ozone.om.helpers.OmIncrementalReplicationTask;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -105,6 +107,18 @@ public class BucketReplicationManagerImpl implements BucketReplicationManager, O
       metadataManager.getLock().releaseReadLock(BUCKET_REPLICATION_LOCK,
           volumeName, bucketName, targetOmServiceId, targetVolumeName, targetBucketName);
     }
+  }
+
+  @Override
+  public List<OmBatchReplicationTask> listBatchReplicationTasks(String bucketReplicationId,
+      String commandStatus, int count) throws IOException {
+    return metadataManager.listBatchReplicationTasks(bucketReplicationId, commandStatus, count);
+  }
+
+  @Override
+  public List<OmIncrementalReplicationTask> listIncrementalReplicationTasks(String bucketReplicationId,
+      String commandStatus, int count) throws IOException {
+    return metadataManager.listIncrementalReplicationTasks(bucketReplicationId, commandStatus, count);
   }
 
   /////////////////////////////////////////////////

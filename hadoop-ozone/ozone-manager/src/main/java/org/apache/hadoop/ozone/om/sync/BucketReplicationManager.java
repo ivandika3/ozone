@@ -19,8 +19,10 @@ package org.apache.hadoop.ozone.om.sync;
 
 import java.io.IOException;
 import java.util.List;
+import org.apache.hadoop.ozone.om.helpers.OmBatchReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationArgs;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
+import org.apache.hadoop.ozone.om.helpers.OmIncrementalReplicationTask;
 
 /**
  * Interface to handle bucket replication commands.
@@ -72,5 +74,27 @@ public interface BucketReplicationManager {
    */
   OmBucketReplicationInfo getBucketReplication(String volumeName, String bucketName,
       String targetServiceId, String targetVolumeName, String targetBucketName) throws IOException;
+
+  /**
+   * List batch replication tasks for a bucket replication.
+   * @param bucketReplicationId bucket replication ID.
+   * @param commandStatus command status.
+   * @param count number of commands returned.
+   * @return a list of batch replication tasks.
+   * @throws IOException
+   */
+  List<OmBatchReplicationTask> listBatchReplicationTasks(String bucketReplicationId,
+      String commandStatus, int count) throws IOException;
+
+  /**
+   * List incremental replication tasks for a bucket replication.
+   * @param bucketReplicationId bucket replication ID.
+   * @param commandStatus command status.
+   * @param count number of commands returned.
+   * @return a list of incremental replication tasks.
+   * @throws IOException
+   */
+  List<OmIncrementalReplicationTask> listIncrementalReplicationTasks(String bucketReplicationId,
+      String commandStatus, int count) throws IOException;
 
 }

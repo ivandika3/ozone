@@ -41,12 +41,15 @@ import org.apache.hadoop.ozone.common.BlockGroup;
 import org.apache.hadoop.ozone.om.helpers.BucketLayout;
 import org.apache.hadoop.ozone.om.helpers.ListKeysResult;
 import org.apache.hadoop.ozone.om.helpers.ListOpenFilesResult;
+import org.apache.hadoop.ozone.om.helpers.OmBatchReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationTaskKey;
 import org.apache.hadoop.ozone.om.helpers.OmDBAccessIdInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBTenantState;
 import org.apache.hadoop.ozone.om.helpers.OmDBUserPrincipalInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDirectoryInfo;
+import org.apache.hadoop.ozone.om.helpers.OmIncrementalReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmLifecycleConfiguration;
 import org.apache.hadoop.ozone.om.helpers.OmLifecycleScanState;
@@ -529,6 +532,18 @@ public interface OMMetadataManager extends DBStoreHAManager, AutoCloseable {
   Table<String, OmBucketReplicationInfo> getBucketReplicationInfoTable();
 
   /**
+   * Gets the batch replication command table.
+   * @return batch replication command table.
+   */
+  Table<OmBucketReplicationTaskKey, OmBatchReplicationTask> getBatchReplicationTaskTable();
+
+  /**
+   * Gets the incremental replication command table.
+   * @return incremental replication command table.
+   */
+  Table<OmBucketReplicationTaskKey, OmIncrementalReplicationTask> getIncrementalReplicationTaskTable();
+
+  /**
    * List the bucket replication based on the volume name, bucket name, and prefix.
    * @param volumeName volume name.
    * @param bucketName bucket name.
@@ -544,6 +559,28 @@ public interface OMMetadataManager extends DBStoreHAManager, AutoCloseable {
    */
   List<OmBucketReplicationInfo> listBucketReplications(String volumeName, String bucketName,
       String startKey, String prefix, int maxKeys) throws IOException;
+
+  /**
+   * List batch replication tasks for a bucket replication.
+   * @param bucketReplicationId bucket replication ID.
+   * @param taskStatus task status.
+   * @param count number of tasks returned.
+   * @return a list of batch replication tasks.
+   * @throws IOException
+   */
+  List<OmBatchReplicationTask> listBatchReplicationTasks(
+      String bucketReplicationId, String taskStatus, int count) throws IOException;
+
+  /**
+   * List incremental replication tasks for a bucket replication.
+   * @param bucketReplicationId bucket replication ID.
+   * @param taskStatus task status.
+   * @param count number of tasks returned.
+   * @return a list of incremental replication tasks.
+   * @throws IOException
+   */
+  List<OmIncrementalReplicationTask> listIncrementalReplicationTasks(
+      String bucketReplicationId, String taskStatus, int count) throws IOException;
 
   /**
    * Given the source bucket and target information, return the corresponding DB path key for bucket

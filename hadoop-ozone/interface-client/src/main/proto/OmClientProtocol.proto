@@ -176,6 +176,7 @@ enum Type {
   DeleteBucketReplication = 160;
   GetBucketReplication = 161;
   ListBucketReplications = 162;
+  BucketReplicationTaskUpdate = 163;
 }
 
 enum SafeMode {
@@ -347,6 +348,7 @@ message OMRequest {
   optional DeleteBucketReplicationRequest   deleteBucketReplicationRequest = 162;
   optional GetBucketReplicationRequest      getBucketReplicationRequest    = 163;
   optional ListBucketReplicationsRequest    listBucketReplicationsRequest  = 164;
+  optional BucketReplicationTaskUpdateRequest bucketReplicationTaskUpdateRequest = 165;
 }
 
 message OMResponse {
@@ -502,6 +504,7 @@ message OMResponse {
   optional DeleteBucketReplicationResponse   deleteBucketReplicationResponse = 160;
   optional GetBucketReplicationResponse      getBucketReplicationResponse    = 161;
   optional ListBucketReplicationsResponse    listBucketReplicationsResponse  = 162;
+  optional BucketReplicationTaskUpdateResponse bucketReplicationTaskUpdateResponse = 163;
 }
 
 enum Status {
@@ -648,6 +651,9 @@ enum Status {
     BUCKET_REPLICATION_STATUS_MISMATCH = 108;
     SOURCE_BUCKET_EXCEPTION = 109;
     TARGET_BUCKET_EXCEPTION = 110;
+    PARTIAL_TASK_UPDATE = 111;
+    REPLICATION_TASK_UPDATE_FAILS = 112;
+    BUCKET_REPLICATION_STAGE_MISMATCH = 113;
 }
 
 /**
@@ -2938,6 +2944,15 @@ message ListBucketReplicationsResponse {
   repeated BucketReplicationInfo bucketReplicationInfo = 1;
 }
 
+message BucketReplicationTaskUpdateRequest {
+  optional ReplicationTaskUpdateArgs taskUpdateArgs = 1;
+}
+
+message BucketReplicationTaskUpdateResponse {
+  repeated int64 errorTaskIds = 1;
+  optional bool status = 2;
+}
+
 message BucketReplicationArgs {
   required string volumeName = 1;
   required string bucketName = 2;
@@ -2995,4 +3010,62 @@ message BucketReplicationTaskStatus {
     SUCCEEDED = 3;
     FAILED = 4;
   }
+}
+
+message ReplicationTaskUpdateArgs {
+  enum TaskUpdateType {
+    UNKNOWN = 0;
+    PENDING = 1;
+    EXECUTING = 2;
+    SUCCEEDED = 3;
+    FAILED = 4;
+    RETRY = 5;
+    JW_COMMAND_EXECUTING = 6;
+    // TODO(BR): We might add other status like SENT, PAUSED, FAILED, and CANCELLED
+  }
+
+  message TaskUpdateEntry {
+    optional BatchReplicationTask batchReplicationTask = 1;
+    optional IncrementalReplicationTask incrementalReplicationTask = 2;
+  }
+
+  required BucketReplicationArgs bucketReplicationArgs = 1;
+  required string bucketReplicationId = 2;
+  required hadoop.hdds.BucketReplicationStageProto replicationStage = 3;
+  required TaskUpdateType taskUpdateType = 4;
+  repeated TaskUpdateEntry taskUpdateEntries = 5;
+}
+
+message BatchReplicationTask {
+  required int64 taskId = 1;
+  optional int64 commandId = 2;
+  optional hadoop.hdds.UUID jobworkerId = 3;
+  required string startKey = 4;
+  required uint32 numOfEntries = 5;
+  optional string errorMsg = 6;
+  optional uint32 retryTimes = 7;
+
+  // This is used to check whether the task has expired
+  // This will be set when the request is received in pre-Execute. This
+  // value is used in setting creation/modification time depending on the
+  // request type.
+  required uint64 modificationTime = 8;
+  repeated string retryKeys = 9;
+}
+
+message IncrementalReplicationTask {
+  required int64 taskId = 1;
+  optional int64 commandId = 2;
+  optional hadoop.hdds.UUID jobworkerId = 3;
+  required string diffToken = 4;
+  required uint32 numOfEntries = 5;
+  optional string errorMsg = 6;
+  optional uint32 retryTimes = 7;
+
+  // This is used to check whether the task has expired
+  // This will be set when the request is received in pre-Execute. This
+  // value is used in setting creation/modification time depending on the
+  // request type.
+  required uint64 modificationTime = 8;
+  repeated hadoop.hdds.DiffReportEntryProto retryDiffs = 9;
 }

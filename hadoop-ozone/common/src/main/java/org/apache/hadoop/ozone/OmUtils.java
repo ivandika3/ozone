@@ -344,6 +344,7 @@ public final class OmUtils {
     case SaveLifecycleScanState:
     case CreateBucketReplication:
     case DeleteBucketReplication:
+    case BucketReplicationTaskUpdate:
       return false;
     case UnknownCommand:
       return false;
@@ -495,6 +496,7 @@ public final class OmUtils {
     case SaveLifecycleScanState:
     case CreateBucketReplication:
     case DeleteBucketReplication:
+    case BucketReplicationTaskUpdate:
     case UnknownCommand:
       return false;
     case EchoRPC:

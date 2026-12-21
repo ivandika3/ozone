@@ -28,12 +28,15 @@ import org.apache.hadoop.hdds.utils.db.Proto2Codec;
 import org.apache.hadoop.hdds.utils.db.StringCodec;
 import org.apache.hadoop.ozone.OzoneConsts;
 import org.apache.hadoop.ozone.om.OMConfigKeys;
+import org.apache.hadoop.ozone.om.helpers.OmBatchReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationTaskKey;
 import org.apache.hadoop.ozone.om.helpers.OmDBAccessIdInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBTenantState;
 import org.apache.hadoop.ozone.om.helpers.OmDBUserPrincipalInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDirectoryInfo;
+import org.apache.hadoop.ozone.om.helpers.OmIncrementalReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmLifecycleConfiguration;
 import org.apache.hadoop.ozone.om.helpers.OmLifecycleScanState;
@@ -151,6 +154,10 @@ import org.apache.ozone.compaction.log.CompactionLogEntry;
  * |            Column Family |                                                         Mapping             |
  * |--------------------------------------------------------------------------------------------------------|
  * |   bucketReplicationTable | /volume/bucket/targetServiceId/targetVolume/targetBucket :- ReplicationInfo |
+ * |--------------------------------------------------------------------------------------------------------|
+ * |        batchReplicationTaskTable | bucketReplicationId/taskStatus/taskId :- BatchReplicationTask       |
+ * |--------------------------------------------------------------------------------------------------------|
+ * |  incrementalReplicationTaskTable | bucketReplicationId/taskStatus/taskId :- IncrementalReplicationTask |
  * |--------------------------------------------------------------------------------------------------------|
  * }
  * </pre>
@@ -377,6 +384,20 @@ public final class OMDBDefinition extends DBDefinition.WithMap {
       StringCodec.get(),
       OmBucketReplicationInfo.getCodec());
 
+  public static final String BATCH_REPLICATION_TASK_TABLE = "batchReplicationTaskTable";
+  /** batchReplicationTaskTable: bucketReplicationId/taskStatus/taskId :- OmBatchReplicationTask. */
+  public static final DBColumnFamilyDefinition<OmBucketReplicationTaskKey, OmBatchReplicationTask>
+      BATCH_REPLICATION_TASK_TABLE_DEF = new DBColumnFamilyDefinition<>(BATCH_REPLICATION_TASK_TABLE,
+      OmBucketReplicationTaskKeyCodec.get(),
+      OmBatchReplicationTask.getCodec());
+
+  public static final String INCREMENTAL_REPLICATION_TASK_TABLE = "incrementalReplicationTaskTable";
+  /** incrementalReplicationTaskTable: bucketReplicationId/taskStatus/taskId :- OmIncrementalReplicationTask. */
+  public static final DBColumnFamilyDefinition<OmBucketReplicationTaskKey, OmIncrementalReplicationTask>
+      INCREMENTAL_REPLICATION_TASK_TABLE_DEF = new DBColumnFamilyDefinition<>(INCREMENTAL_REPLICATION_TASK_TABLE,
+      OmBucketReplicationTaskKeyCodec.get(),
+      OmIncrementalReplicationTask.getCodec());
+
   //---------------------------------------------------------------------------
   private static final Map<String, DBColumnFamilyDefinition<?, ?>> COLUMN_FAMILIES
       = DBColumnFamilyDefinition.newUnmodifiableMap(
@@ -406,7 +427,9 @@ public final class OMDBDefinition extends DBDefinition.WithMap {
           S3_REVOKED_STS_TOKEN_TABLE_DEF,
           LIFECYCLE_CONFIGURATION_TABLE_DEF,
           LIFECYCLE_SCAN_STATE_TABLE_DEF,
-          BUCKET_REPLICATION_TABLE_DEF);
+          BUCKET_REPLICATION_TABLE_DEF,
+          BATCH_REPLICATION_TASK_TABLE_DEF,
+          INCREMENTAL_REPLICATION_TASK_TABLE_DEF);
 
   private static final OMDBDefinition INSTANCE = new OMDBDefinition();
 

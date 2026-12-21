@@ -667,6 +667,18 @@ enum BucketReplicationStageProto {
     LIVE_REPLICATION = 3;
 }
 
+message DiffReportEntryProto {
+    enum DiffTypeProto {
+        CREATE = 1;
+        MODIFY = 2;
+        DELETE= 3;
+        RENAME = 4;
+    }
+    optional DiffTypeProto diffType = 1;
+    optional string sourcePath = 2;
+    optional string targetPath = 3;
+}
+
 enum JobworkerPortType {
     UNKNOWN_PORT = 0;
     HTTP = 1;

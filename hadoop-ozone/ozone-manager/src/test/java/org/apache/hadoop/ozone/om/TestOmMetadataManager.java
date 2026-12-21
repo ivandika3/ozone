@@ -25,6 +25,7 @@ import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_MPU_EXPIRE_THRESH
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_MPU_EXPIRE_THRESHOLD_DEFAULT;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_OPEN_KEY_EXPIRE_THRESHOLD;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_OPEN_KEY_EXPIRE_THRESHOLD_DEFAULT;
+import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.BATCH_REPLICATION_TASK_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.BUCKET_REPLICATION_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.BUCKET_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.COMPACTION_LOG_TABLE;
@@ -33,6 +34,7 @@ import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.DELETED_DIR_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.DELETED_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.DIRECTORY_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.FILE_TABLE;
+import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.INCREMENTAL_REPLICATION_TASK_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.KEY_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.LIFECYCLE_CONFIGURATION_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.LIFECYCLE_SCAN_STATE_TABLE;
@@ -71,8 +73,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -80,6 +84,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.apache.hadoop.hdds.HddsIdFactory;
 import org.apache.hadoop.hdds.client.BlockID;
 import org.apache.hadoop.hdds.client.RatisReplicationConfig;
 import org.apache.hadoop.hdds.conf.OzoneConfiguration;
@@ -95,8 +100,11 @@ import org.apache.hadoop.ozone.om.helpers.BucketLayout;
 import org.apache.hadoop.ozone.om.helpers.BucketReplicationStage;
 import org.apache.hadoop.ozone.om.helpers.BucketReplicationStatus;
 import org.apache.hadoop.ozone.om.helpers.ListOpenFilesResult;
+import org.apache.hadoop.ozone.om.helpers.OmBatchReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationTaskKey;
+import org.apache.hadoop.ozone.om.helpers.OmIncrementalReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyLocationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyLocationInfoGroup;
@@ -109,6 +117,7 @@ import org.apache.hadoop.ozone.om.helpers.OpenKeySession;
 import org.apache.hadoop.ozone.om.helpers.SnapshotInfo;
 import org.apache.hadoop.ozone.om.request.OMRequestTestUtils;
 import org.apache.hadoop.ozone.om.request.util.OMMultipartUploadUtils;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketReplicationTaskStatus.TaskStatus;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ExpiredMultipartUploadInfo;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ExpiredMultipartUploadsBucket;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OpenKey;
@@ -157,7 +166,9 @@ public class TestOmMetadataManager {
       S3_REVOKED_STS_TOKEN_TABLE,
       LIFECYCLE_CONFIGURATION_TABLE,
       LIFECYCLE_SCAN_STATE_TABLE,
-      BUCKET_REPLICATION_TABLE
+      BUCKET_REPLICATION_TABLE,
+      BATCH_REPLICATION_TASK_TABLE,
+      INCREMENTAL_REPLICATION_TASK_TABLE
   };
 
   private OMMetadataManager omMetadataManager;
@@ -1755,5 +1766,428 @@ public class TestOmMetadataManager {
         sourceBucket, startBucketReplication, prefix2, 10);
 
     assertEquals(0, omBucketReplicationInfoList.size());
+  }
+
+  @Test
+  public void testListBatchReplicationTasks() throws Exception {
+    String bucketReplicationId1 = UUID.randomUUID().toString();
+    String bucketReplicationId2 = UUID.randomUUID().toString();
+
+    List<TaskStatus> validTaskStatus = Arrays.stream(TaskStatus.values())
+        .filter((status) -> !status.equals(TaskStatus.UNKNOWN_STATUS))
+        .collect(Collectors.toList());
+
+    int totalNumOfTasks = 100;
+
+    for (TaskStatus taskStatus : validTaskStatus) {
+      assertTrue(omMetadataManager.listBatchReplicationTasks(
+          bucketReplicationId1, taskStatus.name(), totalNumOfTasks).isEmpty());
+      assertTrue(omMetadataManager.listBatchReplicationTasks(
+          bucketReplicationId2, taskStatus.name(), totalNumOfTasks).isEmpty());
+    }
+
+    Map<TaskStatus, TreeMap<Long, OmBatchReplicationTask>> expectedTasks = new HashMap<>();
+
+    // Create tasks for bucketReplicationId1
+    for (int i = 1; i <= totalNumOfTasks; i++) {
+      TaskStatus taskStatus = validTaskStatus.get(i % validTaskStatus.size());
+      OmBucketReplicationTaskKey bucketReplicationTaskKey =
+          new OmBucketReplicationTaskKey(bucketReplicationId1, taskStatus.name(), i);
+      long commandId = HddsIdFactory.getLongId();
+      final long taskId = i;
+      OmBatchReplicationTask omBatchReplicationTask =
+          OmBatchReplicationTask.newBuilder()
+              .setTaskId((long) i)
+              .setCommandId(commandId)
+              .setStartKey(String.valueOf(i))
+              .setNumOfEntries(10)
+              .setRetryTimes(0)
+              .setModificationTime(Time.now())
+              .build();
+
+      omMetadataManager.getBatchReplicationTaskTable().put(bucketReplicationTaskKey, omBatchReplicationTask);
+      expectedTasks.compute(taskStatus, (k, v) -> {
+        TreeMap<Long, OmBatchReplicationTask> map = v;
+        if (map == null) {
+          map = new TreeMap<>();
+        }
+        map.putIfAbsent(taskId, omBatchReplicationTask);
+        return map;
+      });
+    }
+
+    // Validate bucketReplicationId1 tasks
+    for (TaskStatus taskStatus : validTaskStatus) {
+      assertTrue(omMetadataManager.listBatchReplicationTasks(
+          bucketReplicationId2, taskStatus.name(), totalNumOfTasks).isEmpty());
+
+      List<OmBatchReplicationTask> halfTasks = omMetadataManager.listBatchReplicationTasks(
+          bucketReplicationId1, taskStatus.name(), (totalNumOfTasks / validTaskStatus.size() / 2));
+      assertEquals((totalNumOfTasks / validTaskStatus.size() / 2), halfTasks.size());
+      List<OmBatchReplicationTask> allTasks = omMetadataManager.listBatchReplicationTasks(
+          bucketReplicationId1, taskStatus.name(), totalNumOfTasks);
+      assertEquals(totalNumOfTasks / validTaskStatus.size(), allTasks.size());
+      TreeMap<Long, OmBatchReplicationTask> retrievedTasks = new TreeMap<>();
+      for (OmBatchReplicationTask retrievedCommand : allTasks) {
+        retrievedTasks.putIfAbsent(retrievedCommand.getTaskId(), retrievedCommand);
+      }
+      assertEquals(expectedTasks.get(taskStatus), retrievedTasks);
+    }
+
+    // Create bucketReplicationId2 tasks
+    expectedTasks = new HashMap<>();
+    for (int i = 1; i <= totalNumOfTasks; i++) {
+      TaskStatus taskStatus = validTaskStatus.get(i % validTaskStatus.size());
+      OmBucketReplicationTaskKey bucketReplicationTaskKey =
+          new OmBucketReplicationTaskKey(bucketReplicationId2, taskStatus.name(), i);
+      long commandId = HddsIdFactory.getLongId();
+      OmBatchReplicationTask omBatchReplicationTask =
+          OmBatchReplicationTask.newBuilder()
+              .setTaskId((long) i)
+              .setCommandId(commandId)
+              .setStartKey(String.valueOf(i))
+              .setNumOfEntries(10)
+              .setRetryTimes(0)
+              .setModificationTime(Time.now())
+              .build();
+
+      omMetadataManager.getBatchReplicationTaskTable().put(bucketReplicationTaskKey, omBatchReplicationTask);
+      expectedTasks.compute(taskStatus, (k, v) -> {
+        TreeMap<Long, OmBatchReplicationTask> map = v;
+        if (map == null) {
+          map = new TreeMap<>();
+        }
+        map.putIfAbsent(commandId, omBatchReplicationTask);
+        return map;
+      });
+    }
+
+    // Validate bucketReplicationId2 tasks
+    for (TaskStatus taskStatus : validTaskStatus) {
+      List<OmBatchReplicationTask> halfTasks = omMetadataManager.listBatchReplicationTasks(
+          bucketReplicationId2, taskStatus.name(), (totalNumOfTasks / validTaskStatus.size() / 2));
+      assertEquals((totalNumOfTasks / validTaskStatus.size() / 2), halfTasks.size());
+      List<OmBatchReplicationTask> allTasks = omMetadataManager.listBatchReplicationTasks(
+          bucketReplicationId2, taskStatus.name(), totalNumOfTasks);
+      assertEquals(totalNumOfTasks / validTaskStatus.size(), allTasks.size());
+      TreeMap<Long, OmBatchReplicationTask> retrievedTasks = new TreeMap<>();
+      for (OmBatchReplicationTask retrievedCommand : allTasks) {
+        retrievedTasks.putIfAbsent(retrievedCommand.getCommandId(), retrievedCommand);
+      }
+      assertEquals(expectedTasks.get(taskStatus), retrievedTasks);
+    }
+
+  }
+
+  @Test
+  public void testListBatchReplicationTasksWithFewDeleteEntriesInCache() throws Exception {
+    String bucketReplicationId = UUID.randomUUID().toString();
+
+    // Create tasks for bucketReplicationId
+    TreeSet<Long> expectedTaskIds = new TreeSet<>();
+    for (long i = 1; i <= 100; i++) {
+
+      OmBucketReplicationTaskKey bucketReplicationTaskKey =
+          new OmBucketReplicationTaskKey(bucketReplicationId, TaskStatus.EXECUTING.name(), i);
+      long commandId = HddsIdFactory.getLongId();
+      OmBatchReplicationTask omBatchReplicationTask =
+          OmBatchReplicationTask.newBuilder()
+              .setTaskId(i)
+              .setCommandId(commandId)
+              .setStartKey(String.valueOf(i))
+              .setNumOfEntries(10)
+              .setRetryTimes(0)
+              .setModificationTime(Time.now())
+              .build();
+      omMetadataManager.getBatchReplicationTaskTable().put(bucketReplicationTaskKey, omBatchReplicationTask);
+      if (i % 2 == 0) {
+        expectedTaskIds.add(i);
+      } else {
+        // Mark task as deleted
+        omMetadataManager.getBatchReplicationTaskTable().addCacheEntry(
+            new CacheKey<>(bucketReplicationTaskKey), CacheValue.get(100L));
+      }
+    }
+
+    List<OmBatchReplicationTask> tasks =
+        omMetadataManager.listBatchReplicationTasks(bucketReplicationId,
+            TaskStatus.EXECUTING.name(), 1000);
+
+    // As out of 100 total tasks, 50 are marked deleted, it should list only 50 tasks.
+    assertEquals(50, tasks.size());
+
+    TreeSet<Long> currentTaskIds = new TreeSet<>();
+    for (OmBatchReplicationTask task : tasks) {
+      currentTaskIds.add(task.getTaskId());
+    }
+
+    assertEquals(expectedTaskIds, currentTaskIds);
+  }
+
+  @Test
+  public void testListBatchReplicationTasksWithOverwrittenCacheEntries() throws Exception {
+    String bucketReplicationId = UUID.randomUUID().toString();
+
+    // Create tasks for bucketReplicationId
+    TreeSet<Long> expectedTaskIds = new TreeSet<>();
+    for (long i = 1; i <= 100; i++) {
+      OmBucketReplicationTaskKey bucketReplicationTaskKey =
+          new OmBucketReplicationTaskKey(bucketReplicationId, TaskStatus.FAILED.name(), i);
+      OmBatchReplicationTask omBatchReplicationTask =
+          OmBatchReplicationTask.newBuilder()
+              .setTaskId(i)
+              .setCommandId(i)
+              .setStartKey(String.valueOf(i))
+              .setNumOfEntries(10)
+              .setRetryTimes(0)
+              .setModificationTime(Time.now())
+              .build();
+      omMetadataManager.getBatchReplicationTaskTable().put(bucketReplicationTaskKey, omBatchReplicationTask);
+      if (i % 2 == 0) {
+        expectedTaskIds.add(i);
+      } else {
+        // Task is overwritten in cache (with retry incremented), but the DB remains unchanged
+        OmBatchReplicationTask ovewrittenTask =
+            OmBatchReplicationTask.newBuilder()
+                .setTaskId(i)
+                .setCommandId(i)
+                .setStartKey(String.valueOf(i))
+                .setNumOfEntries(10)
+                .setRetryTimes(1)
+                .setModificationTime(Time.now())
+                .build();
+        expectedTaskIds.add(ovewrittenTask.getTaskId());
+        omMetadataManager.getBatchReplicationTaskTable().addCacheEntry(
+            new CacheKey<>(bucketReplicationTaskKey), CacheValue.get(100L, ovewrittenTask));
+      }
+    }
+
+    List<OmBatchReplicationTask> tasks =
+        omMetadataManager.listBatchReplicationTasks(bucketReplicationId,
+            TaskStatus.FAILED.name(), 1000);
+
+    assertEquals(100, tasks.size());
+
+    TreeSet<Long> currentTaskIds = new TreeSet<>();
+    for (OmBatchReplicationTask command : tasks) {
+      currentTaskIds.add(command.getTaskId());
+    }
+
+    assertEquals(expectedTaskIds, currentTaskIds);
+  }
+
+  @Test
+  public void testListIncrementalReplicationTasks() throws Exception {
+    // TODO(BR): Deduplicate logic with batch replication tasks
+    String bucketReplicationId1 = UUID.randomUUID().toString();
+    String bucketReplicationId2 = UUID.randomUUID().toString();
+
+    List<TaskStatus> validTaskStatus = Arrays.stream(TaskStatus.values())
+        .filter((status) -> !status.equals(TaskStatus.UNKNOWN_STATUS))
+        .collect(Collectors.toList());
+
+    int totalNumOfTasks = 100;
+
+    for (TaskStatus taskStatus : validTaskStatus) {
+      assertTrue(omMetadataManager.listIncrementalReplicationTasks(
+          bucketReplicationId1, taskStatus.name(), totalNumOfTasks).isEmpty());
+      assertTrue(omMetadataManager.listIncrementalReplicationTasks(
+          bucketReplicationId2, taskStatus.name(), totalNumOfTasks).isEmpty());
+    }
+
+    Map<TaskStatus, TreeMap<Long, OmIncrementalReplicationTask>> expectedTasks = new HashMap<>();
+
+    // Create tasks for bucketReplicationId1
+    for (int i = 1; i <= totalNumOfTasks; i++) {
+      TaskStatus taskStatus = validTaskStatus.get(i % validTaskStatus.size());
+      OmBucketReplicationTaskKey bucketReplicationTaskKey =
+          new OmBucketReplicationTaskKey(bucketReplicationId1, taskStatus.name(), i);
+      long taskId = HddsIdFactory.getLongId();
+      long commandId = HddsIdFactory.getLongId();
+      OmIncrementalReplicationTask omIncrementalReplicationTask =
+          OmIncrementalReplicationTask.newBuilder()
+              .setTaskId(taskId)
+              .setCommandId(commandId)
+              .setDiffToken(String.valueOf(i))
+              .setNumOfEntries(10)
+              .setRetryTimes(0)
+              .setModificationTime(Time.now())
+              .build();
+
+      omMetadataManager.getIncrementalReplicationTaskTable().put(bucketReplicationTaskKey,
+          omIncrementalReplicationTask);
+      expectedTasks.compute(taskStatus, (k, v) -> {
+        TreeMap<Long, OmIncrementalReplicationTask> map = v;
+        if (map == null) {
+          map = new TreeMap<>();
+        }
+        map.putIfAbsent(taskId, omIncrementalReplicationTask);
+        return map;
+      });
+    }
+
+    // Validate bucketReplicationId1 tasks
+    for (TaskStatus taskStatus : validTaskStatus) {
+      assertTrue(omMetadataManager.listIncrementalReplicationTasks(
+          bucketReplicationId2, taskStatus.name(), totalNumOfTasks).isEmpty());
+
+      List<OmIncrementalReplicationTask> halfTasks = omMetadataManager.listIncrementalReplicationTasks(
+          bucketReplicationId1, taskStatus.name(), (totalNumOfTasks / validTaskStatus.size() / 2));
+      assertEquals((totalNumOfTasks / validTaskStatus.size() / 2), halfTasks.size());
+      List<OmIncrementalReplicationTask> allTasks = omMetadataManager.listIncrementalReplicationTasks(
+          bucketReplicationId1, taskStatus.name(), totalNumOfTasks);
+      assertEquals(totalNumOfTasks / validTaskStatus.size(), allTasks.size());
+      TreeMap<Long, OmIncrementalReplicationTask> retrievedTasks = new TreeMap<>();
+      for (OmIncrementalReplicationTask retrievedTask : allTasks) {
+        retrievedTasks.putIfAbsent(retrievedTask.getTaskId(), retrievedTask);
+      }
+      assertEquals(expectedTasks.get(taskStatus), retrievedTasks);
+    }
+
+    // Create bucketReplicationId2 taskss
+    expectedTasks = new HashMap<>();
+    for (int i = 1; i <= totalNumOfTasks; i++) {
+      TaskStatus taskStatus = validTaskStatus.get(i % validTaskStatus.size());
+      OmBucketReplicationTaskKey bucketReplicationTaskKey =
+          new OmBucketReplicationTaskKey(bucketReplicationId2, taskStatus.name(), i);
+      long taskId = HddsIdFactory.getLongId();
+      long commandId = HddsIdFactory.getLongId();
+      OmIncrementalReplicationTask omIncrementalReplicationTask =
+          OmIncrementalReplicationTask.newBuilder()
+              .setTaskId(taskId)
+              .setCommandId(commandId)
+              .setDiffToken(String.valueOf(i))
+              .setNumOfEntries(10)
+              .setRetryTimes(0)
+              .setModificationTime(Time.now())
+              .build();
+
+      omMetadataManager.getIncrementalReplicationTaskTable().put(bucketReplicationTaskKey,
+          omIncrementalReplicationTask);
+      expectedTasks.compute(taskStatus, (k, v) -> {
+        TreeMap<Long, OmIncrementalReplicationTask> map = v;
+        if (map == null) {
+          map = new TreeMap<>();
+        }
+        map.putIfAbsent(taskId, omIncrementalReplicationTask);
+        return map;
+      });
+    }
+
+    // Validate bucketReplicationId2 tasks
+    for (TaskStatus taskStatus : validTaskStatus) {
+      List<OmIncrementalReplicationTask> halfTasks = omMetadataManager.listIncrementalReplicationTasks(
+          bucketReplicationId2, taskStatus.name(), (totalNumOfTasks / validTaskStatus.size() / 2));
+      assertEquals((totalNumOfTasks / validTaskStatus.size() / 2), halfTasks.size());
+      List<OmIncrementalReplicationTask> allTasks = omMetadataManager.listIncrementalReplicationTasks(
+          bucketReplicationId2, taskStatus.name(), totalNumOfTasks);
+      assertEquals(totalNumOfTasks / validTaskStatus.size(), allTasks.size());
+      TreeMap<Long, OmIncrementalReplicationTask> retrievedTasks = new TreeMap<>();
+      for (OmIncrementalReplicationTask retrievedTask : allTasks) {
+        retrievedTasks.putIfAbsent(retrievedTask.getTaskId(), retrievedTask);
+      }
+      assertEquals(expectedTasks.get(taskStatus), retrievedTasks);
+    }
+  }
+
+  @Test
+  public void testListIncrementalReplicationTasksWithFewDeleteEntriesInCache() throws Exception {
+    // TODO(BR): Deduplicate logic with batch replication tasks
+    String bucketReplicationId = UUID.randomUUID().toString();
+
+    // Create tasks for bucketReplicationId
+    TreeSet<Long> expectedTaskIdss = new TreeSet<>();
+    for (int i = 1; i <= 100; i++) {
+
+      OmBucketReplicationTaskKey bucketReplicationTaskKey =
+          new OmBucketReplicationTaskKey(bucketReplicationId, TaskStatus.EXECUTING.name(), i);
+      long taskId = HddsIdFactory.getLongId();
+      long commandId = HddsIdFactory.getLongId();
+      OmIncrementalReplicationTask omIncrementalReplicationTask =
+          OmIncrementalReplicationTask.newBuilder()
+              .setTaskId(taskId)
+              .setCommandId(commandId)
+              .setDiffToken(String.valueOf(i))
+              .setNumOfEntries(10)
+              .setRetryTimes(0)
+              .setModificationTime(Time.now())
+              .build();
+      omMetadataManager.getIncrementalReplicationTaskTable().put(bucketReplicationTaskKey,
+          omIncrementalReplicationTask);
+      if (i % 2 == 0) {
+        expectedTaskIdss.add(taskId);
+      } else {
+        // Mark task as deleted
+        omMetadataManager.getIncrementalReplicationTaskTable().addCacheEntry(
+            new CacheKey<>(bucketReplicationTaskKey), CacheValue.get(100L));
+      }
+    }
+
+    List<OmIncrementalReplicationTask> tasks =
+        omMetadataManager.listIncrementalReplicationTasks(bucketReplicationId,
+            TaskStatus.EXECUTING.name(), 1000);
+
+    // As out of 100 total tasks, 50 are marked deleted, it should list only 50 tasks.
+    assertEquals(50, tasks.size());
+
+    TreeSet<Long> currentTaskIds = new TreeSet<>();
+    for (OmIncrementalReplicationTask task : tasks) {
+      currentTaskIds.add(task.getTaskId());
+    }
+
+    assertEquals(expectedTaskIdss, currentTaskIds);
+  }
+
+  @Test
+  public void testListIncrementalReplicationTasksWithOverwrittenCacheEntries() throws Exception {
+    String bucketReplicationId = UUID.randomUUID().toString();
+
+    // Create tasks for bucketReplicationId
+    TreeSet<Long> expectedTaskIds = new TreeSet<>();
+    for (long i = 1; i <= 100; i++) {
+      OmBucketReplicationTaskKey bucketReplicationTaskKey =
+          new OmBucketReplicationTaskKey(bucketReplicationId, TaskStatus.FAILED.name(), i);
+      OmIncrementalReplicationTask omIncrementalReplicationTask =
+          OmIncrementalReplicationTask.newBuilder()
+              .setTaskId(i)
+              .setCommandId(i)
+              .setDiffToken(String.valueOf(i))
+              .setNumOfEntries(10)
+              .setRetryTimes(0)
+              .setModificationTime(Time.now())
+              .build();
+      omMetadataManager.getIncrementalReplicationTaskTable().put(bucketReplicationTaskKey,
+          omIncrementalReplicationTask);
+      if (i % 2 == 0) {
+        expectedTaskIds.add(i);
+      } else {
+        // Command is overwritten in cache (with retry incremented), but the DB remains unchanged
+        OmIncrementalReplicationTask overwrittenCommand =
+            OmIncrementalReplicationTask.newBuilder()
+                .setTaskId(i)
+                .setCommandId(i)
+                .setDiffToken(String.valueOf(i))
+                .setNumOfEntries(10)
+                .setRetryTimes(1)
+                .setModificationTime(Time.now())
+                .build();
+        expectedTaskIds.add(overwrittenCommand.getCommandId());
+        omMetadataManager.getIncrementalReplicationTaskTable().addCacheEntry(
+            new CacheKey<>(bucketReplicationTaskKey), CacheValue.get(100L, overwrittenCommand));
+      }
+    }
+
+    List<OmIncrementalReplicationTask> tasks =
+        omMetadataManager.listIncrementalReplicationTasks(bucketReplicationId,
+            TaskStatus.FAILED.name(), 1000);
+
+    assertEquals(100, tasks.size());
+
+    TreeSet<Long> currentTaskIds = new TreeSet<>();
+    for (OmIncrementalReplicationTask task : tasks) {
+      currentTaskIds.add(task.getTaskId());
+    }
+
+    assertEquals(expectedTaskIds, currentTaskIds);
   }
 }

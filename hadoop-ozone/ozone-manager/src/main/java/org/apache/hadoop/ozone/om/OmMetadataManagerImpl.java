@@ -102,12 +102,15 @@ import org.apache.hadoop.ozone.om.exceptions.OMException.ResultCodes;
 import org.apache.hadoop.ozone.om.helpers.BucketLayout;
 import org.apache.hadoop.ozone.om.helpers.ListKeysResult;
 import org.apache.hadoop.ozone.om.helpers.ListOpenFilesResult;
+import org.apache.hadoop.ozone.om.helpers.OmBatchReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationTaskKey;
 import org.apache.hadoop.ozone.om.helpers.OmDBAccessIdInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBTenantState;
 import org.apache.hadoop.ozone.om.helpers.OmDBUserPrincipalInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDirectoryInfo;
+import org.apache.hadoop.ozone.om.helpers.OmIncrementalReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyLocationInfoGroup;
 import org.apache.hadoop.ozone.om.helpers.OmLifecycleConfiguration;
@@ -183,6 +186,8 @@ public class OmMetadataManagerImpl implements OMMetadataManager,
   private Table<String, OmLifecycleConfiguration> lifecycleConfigurationTable;
   private Table<String, OmLifecycleScanState> lifecycleScanStateTable;
   private Table<String, OmBucketReplicationInfo> bucketReplicationInfoTable;
+  private Table<OmBucketReplicationTaskKey, OmBatchReplicationTask> batchReplicationTaskTable;
+  private Table<OmBucketReplicationTaskKey, OmIncrementalReplicationTask> incrementalReplicationTaskTable;
 
   // Tables required for multi-tenancy
   private Table<String, OmDBAccessIdInfo> tenantAccessIdTable;
@@ -553,6 +558,8 @@ public class OmMetadataManagerImpl implements OMMetadataManager,
 
     // Bucket replication info is a full cache table since the list operation iterates the table cache.
     bucketReplicationInfoTable = initializer.get(OMDBDefinition.BUCKET_REPLICATION_TABLE_DEF, cacheType);
+    batchReplicationTaskTable = initializer.get(OMDBDefinition.BATCH_REPLICATION_TASK_TABLE_DEF);
+    incrementalReplicationTaskTable = initializer.get(OMDBDefinition.INCREMENTAL_REPLICATION_TASK_TABLE_DEF);
   }
 
   /**
@@ -1786,6 +1793,16 @@ public class OmMetadataManagerImpl implements OMMetadataManager,
   }
 
   @Override
+  public Table<OmBucketReplicationTaskKey, OmBatchReplicationTask> getBatchReplicationTaskTable() {
+    return batchReplicationTaskTable;
+  }
+
+  @Override
+  public Table<OmBucketReplicationTaskKey, OmIncrementalReplicationTask> getIncrementalReplicationTaskTable() {
+    return incrementalReplicationTaskTable;
+  }
+
+  @Override
   public List<OmBucketReplicationInfo> listBucketReplications(final String volumeName, final String bucketName,
       final String startKey, final String prefix, final int maxKeys) throws IOException {
     if (Strings.isNullOrEmpty(volumeName)) {
@@ -1844,6 +1861,126 @@ public class OmMetadataManagerImpl implements OMMetadataManager,
       }
     }
     return result;
+  }
+
+  @Override
+  public List<OmBatchReplicationTask> listBatchReplicationTasks(String bucketReplicationId, String taskStatus,
+      int count) throws IOException {
+    Iterator<Map.Entry<CacheKey<OmBucketReplicationTaskKey>, CacheValue<OmBatchReplicationTask>>> iterator =
+        batchReplicationTaskTable.cacheIterator();
+
+    Map<Long, OmBatchReplicationTask> batchReplicationTaskMap = new HashMap<>();
+    while (iterator.hasNext() && batchReplicationTaskMap.size() < count) {
+      Map.Entry<CacheKey<OmBucketReplicationTaskKey>, CacheValue<OmBatchReplicationTask>> entry = iterator.next();
+
+      OmBucketReplicationTaskKey taskKey = entry.getKey().getCacheKey();
+      OmBatchReplicationTask batchReplicationTask = entry.getValue().getCacheValue();
+
+      if (batchReplicationTask != null &&
+          taskKey.getBucketReplicationId().equals(bucketReplicationId) &&
+          taskKey.getTaskStatus().equals(taskStatus)) {
+        batchReplicationTaskMap.put(batchReplicationTask.getTaskId(), batchReplicationTask);
+      }
+    }
+
+    // Unlike listKeys, we don't need the bucket replication tasks to be sorted within the same status.
+    // So we can simply return the tasks as soon as it hits the requested count
+    // TODO(BR): This has the effect that newer batch replication tasks (in cache) are preferred
+    //  compared to the older tasks (in table), revisit this
+    if (batchReplicationTaskMap.size() >= count) {
+      return new ArrayList<>(batchReplicationTaskMap.values());
+    }
+
+    // TODO(BR): Ensure that this is the lowest key for a single (bucket replication ID, task status) pair
+    OmBucketReplicationTaskKey seekKey = new OmBucketReplicationTaskKey(bucketReplicationId, taskStatus, 0);
+
+    // TODO(BR): We can try to use getRangeKVs
+    try (TableIterator<OmBucketReplicationTaskKey, ? extends KeyValue<OmBucketReplicationTaskKey,
+        OmBatchReplicationTask>> taskIter = getBatchReplicationTaskTable().iterator()) {
+      KeyValue<OmBucketReplicationTaskKey, OmBatchReplicationTask> kv;
+      taskIter.seek(seekKey);
+
+      while (batchReplicationTaskMap.size() < count && taskIter.hasNext()) {
+        kv = taskIter.next();
+        if (kv != null && kv.getKey().getBucketReplicationId().equals(bucketReplicationId) &&
+            kv.getKey().getTaskStatus().equals(taskStatus)) {
+          // Entry should not be marked for delete, consider only those entries
+          CacheValue<OmBatchReplicationTask> cacheValue =
+              batchReplicationTaskTable.getCacheValue(new CacheKey<>(kv.getKey()));
+          if (cacheValue == null || cacheValue.getCacheValue() != null) {
+            // We use putIfAbsent since cache entry should be more up-to-date and should not be overwritten
+            //  by the outdated DB entry
+            batchReplicationTaskMap.putIfAbsent(kv.getValue().getTaskId(),
+                kv.getValue());
+          }
+        } else {
+          // Return since this the current task status does not match anymore
+          break;
+        }
+      }
+    }
+
+    return new ArrayList<>(batchReplicationTaskMap.values());
+  }
+
+  @Override
+  public List<OmIncrementalReplicationTask> listIncrementalReplicationTasks(String bucketReplicationId,
+      String taskStatus, int count) throws IOException {
+    Iterator<Map.Entry<CacheKey<OmBucketReplicationTaskKey>, CacheValue<OmIncrementalReplicationTask>>> iterator =
+        incrementalReplicationTaskTable.cacheIterator();
+
+    Map<Long, OmIncrementalReplicationTask> incrementalReplicationTaskMap = new HashMap<>();
+    while (iterator.hasNext() && incrementalReplicationTaskMap.size() < count) {
+      Map.Entry<CacheKey<OmBucketReplicationTaskKey>, CacheValue<OmIncrementalReplicationTask>> entry =
+          iterator.next();
+
+      OmBucketReplicationTaskKey taskKey = entry.getKey().getCacheKey();
+      OmIncrementalReplicationTask incrementalReplicationTask = entry.getValue().getCacheValue();
+
+      if (incrementalReplicationTask != null &&
+          taskKey.getBucketReplicationId().equals(bucketReplicationId) &&
+          taskKey.getTaskStatus().equals(taskStatus)) {
+        incrementalReplicationTaskMap.put(incrementalReplicationTask.getTaskId(),
+            incrementalReplicationTask);
+      }
+    }
+
+    // Unlike listKeys, we don't need the bucket replication tasks to be sorted. So we can simply return the
+    // tasks as soon as it hits the requested count
+    // TODO(BR): This has the effect that newer incremental replication tasks (in cache) are preferred
+    //  compared to the older tasks (in table), revisit this
+    if (incrementalReplicationTaskMap.size() >= count) {
+      return new ArrayList<>(incrementalReplicationTaskMap.values());
+    }
+
+    // TODO: Ensure that this is the lowest key for a single (bucket replication ID, task status) pair
+    OmBucketReplicationTaskKey seekKey = new OmBucketReplicationTaskKey(bucketReplicationId, taskStatus, 0);
+
+    // TODO: We can try to use getRangeKVs
+    try (TableIterator<OmBucketReplicationTaskKey, ? extends KeyValue<OmBucketReplicationTaskKey,
+        OmIncrementalReplicationTask>> taskIter = getIncrementalReplicationTaskTable().iterator()) {
+      KeyValue<OmBucketReplicationTaskKey, OmIncrementalReplicationTask> kv;
+      taskIter.seek(seekKey);
+
+      while (incrementalReplicationTaskMap.size() < count && taskIter.hasNext()) {
+        kv = taskIter.next();
+        if (kv != null && kv.getKey().getBucketReplicationId().equals(bucketReplicationId) &&
+            kv.getKey().getTaskStatus().equals(taskStatus)) {
+          // Entry should not be marked for delete, consider only those entries
+          CacheValue<OmIncrementalReplicationTask> cacheValue =
+              incrementalReplicationTaskTable.getCacheValue(new CacheKey<>(kv.getKey()));
+          if (cacheValue == null || cacheValue.getCacheValue() != null) {
+            incrementalReplicationTaskMap.putIfAbsent(kv.getValue().getTaskId(),
+                kv.getValue());
+          }
+        } else {
+          // Return since this the current task does not match anymore
+          break;
+        }
+      }
+    }
+
+    return new ArrayList<>(incrementalReplicationTaskMap.values());
   }
 
   @Override
