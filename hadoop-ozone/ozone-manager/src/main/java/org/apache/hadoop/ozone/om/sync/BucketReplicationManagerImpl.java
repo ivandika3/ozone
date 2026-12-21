@@ -80,6 +80,8 @@ public class BucketReplicationManagerImpl implements BucketReplicationManager, O
       bucketReplicationService = new BucketReplicationService(
           serviceInterval, TimeUnit.MILLISECONDS, serviceTimeout, ozoneManager, this);
       bucketReplicationService.start();
+    } else if (ozoneManager.getOMJobworkerCommandManager() == null) {
+      LOG.warn("Bucket replication service is not started since OM jobworker command manager is disabled");
     }
   }
 

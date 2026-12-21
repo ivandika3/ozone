@@ -131,6 +131,7 @@ message OMJobworkerCommandProto {
     mockCommand = 2; // Just for test
     reserved 3;
     // OM -> Jobworker Command
+    bucketReplicationTaskCommand = 4;
   }
   required Type commandType = 1;
   optional int64 expirationTimestampMs = 2;
@@ -141,6 +142,8 @@ message OMJobworkerCommandProto {
   reserved 7, 8;
   // Raft term of the OM leader that issued the command. Jobworkers drop commands from an older term.
   optional int64 term = 9;
+  optional JobworkerBucketReplicationTaskCommandProto jobworkerBucketReplicationTaskCommand = 10;
+  // TODO(BR): Support bucket replication task lifecycle command
 }
 
 message JobworkerNodeReportProto {
@@ -159,6 +162,54 @@ message JobworkerReregisterCommandProto {
 }
 
 message JobworkerMockCommandProto {
+}
+
+// Bucket replication task commands
+message JobworkerBucketReplicationTaskCommandProto {
+  required uint64 taskId = 1;
+  required string replicationId = 2;
+  required uint64 commandId = 3;
+  required string sourceOmServiceId = 4;
+  required string sourceVolume = 5;
+  required string sourceBucket = 6;
+  required string targetOmServiceId = 7;
+  required string targetVolumeName = 8;
+  required string targetBucketName = 9;
+  required hadoop.hdds.BucketReplicationStageProto bucketReplicationStage = 10;
+
+  // TODO(BR): proto 2.5 does not support oneof fields, once we start using protoc 3.x,
+  //  consider to refactor these message using "oneof"
+  optional JobworkerInitialBatchReplicationTaskCommandProto initialBatchReplicationTaskCommand = 11;
+  optional JobworkerIncrementalReplicationTaskCommandProto incrementalReplicationTaskCommand = 12;
+  optional JobworkerLiveReplicationTaskCommandProto liveReplicationTaskCommand = 13;
+
+  required int32 retryCount = 14;
+}
+
+message JobworkerInitialBatchReplicationTaskCommandProto {
+  required string sourceSnapshot = 1;
+  required string snapshotKeyPrefix = 2;
+  required string startKey = 3;
+  required uint32 numOfEntries = 4;
+
+  // If specified, will only replicate these keys
+  repeated string retryKeys = 5;
+}
+
+message JobworkerIncrementalReplicationTaskCommandProto {
+  required string fromSnapshot = 1;
+  required string toSnapshot = 2;
+  required string token = 3;
+  required uint32 pageSize = 4;
+  required bool forceFullDiff = 5;
+  required bool disableNativeDiff = 6;
+
+  // If specified, will only replicate these diffs
+  repeated hadoop.hdds.DiffReportEntryProto retryDiffs = 7;
+}
+
+message JobworkerLiveReplicationTaskCommandProto {
+  // TODO(BR): Define fields when live replication is supported
 }
 
 message CommandStatusReportsProto {
@@ -190,6 +241,7 @@ message CommandExecutionResultsProto {
   optional MockCommandResultsProto mockCommandResults = 1;
   reserved 2;
   // Can add other command type details here in the future
+  optional BucketReplicationTaskResultsProto bucketReplicationTaskResults = 3;
 }
 
 message MockCommandResultsProto {
@@ -215,5 +267,46 @@ enum CommandResultCode {
   reserved 15, 16;
   COMMAND_QUEUE_FULL = 17;
   reserved 18 to 20;
+  SNAPSHOT_NOT_FOUND = 21;
+  SNAPSHOT_NOT_ACTIVE = 22;
+  SNAPDIFF_NOT_DONE = 23;
+  INVALID_SNAPDIFF_TYPE = 24;
+  KEY_ALREADY_EXISTS = 25;
+  INVALID_KEY_NAME = 26;
+  KEY_RENAME_ERROR = 27;
+  QUOTA_EXCEEDED = 28;
+  PARTIAL_REPLICATIONS = 29;
+  KEY_GENERATION_MISMATCH = 30;
+  CLIENT_CREATION_FAILED = 31;
 }
 
+message BucketReplicationTaskResultsProto {
+  required uint64 taskId = 1;
+  required string replicationId = 2;
+  required hadoop.hdds.BucketReplicationStageProto bucketReplicationStage = 3;
+
+  // TODO(BR): proto 2.5 does not support oneof fields, once we start using protoc 3.x,
+  //  consider to refactor these message using "oneof"
+  optional InitialBatchReplicationResultsProto initialBatchReplicationResults = 4;
+  optional IncrementalReplicationResultsProto incrementalReplicationResults = 5;
+}
+
+message InitialBatchReplicationResultsProto {
+  required int32 replicatedKeyCount = 1;
+  repeated BatchReplicationKeyResult failedKeys = 2;
+}
+
+message IncrementalReplicationResultsProto {
+  required int32 replicatedDiffCount = 1;
+  repeated IncrementalReplicationKeyResult failedDiffs = 2;
+}
+
+message BatchReplicationKeyResult {
+  required string keyName = 1;
+  required CommandResultCode resultCode = 2;
+}
+
+message IncrementalReplicationKeyResult {
+  required hadoop.hdds.DiffReportEntryProto diffEntry = 1;
+  required CommandResultCode resultCode = 2;
+}

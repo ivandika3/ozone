@@ -195,6 +195,7 @@ import org.apache.hadoop.hdds.conf.OzoneConfiguration;
 import org.apache.hadoop.hdds.conf.ReconfigurationHandler;
 import org.apache.hadoop.hdds.conf.TracingReconfigurationCallback;
 import org.apache.hadoop.hdds.protocol.SecretKeyProtocol;
+import org.apache.hadoop.hdds.protocol.jobworker.proto.JobworkerServiceProtocolProtos.OMJobworkerCommandProto;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.protocol.proto.ReconfigureProtocolProtos.ReconfigureProtocolService;
 import org.apache.hadoop.hdds.protocolPB.ReconfigureProtocolOmPB;
@@ -313,6 +314,7 @@ import org.apache.hadoop.ozone.om.jobworker.JobworkerGrpcServer;
 import org.apache.hadoop.ozone.om.jobworker.JobworkerProtocolServerImpl;
 import org.apache.hadoop.ozone.om.jobworker.OMJobworkerEvents;
 import org.apache.hadoop.ozone.om.jobworker.OMJobworkerLeaderTracker;
+import org.apache.hadoop.ozone.om.jobworker.command.BucketReplicationTaskCommandListener;
 import org.apache.hadoop.ozone.om.jobworker.command.JobworkerCommandStatusReportHandler;
 import org.apache.hadoop.ozone.om.jobworker.command.OMJobworkerCommandManager;
 import org.apache.hadoop.ozone.om.jobworker.node.JobworkerNodeManager;
@@ -2775,6 +2777,8 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
       }, workerTopology, omStorage, omNodeDetails, configuration, jobworkerEventQueue);
       omJobworkerCommandManager = new OMJobworkerCommandManager(jobworkerNodemanager, getOMServiceId(),
           jobworkerLeaderTracker::getTermIfReady);
+      omJobworkerCommandManager.registerHandler(OMJobworkerCommandProto.Type.bucketReplicationTaskCommand,
+          new BucketReplicationTaskCommandListener(this));
       jobworkerEventQueue.addHandler(OMJobworkerEvents.JW_NODE_REPORT,
           new JobworkerNodeReportHandler(jobworkerNodemanager));
       jobworkerEventQueue.addHandler(OMJobworkerEvents.NEW_JOBWORKER, new NewJobworkerHandler());

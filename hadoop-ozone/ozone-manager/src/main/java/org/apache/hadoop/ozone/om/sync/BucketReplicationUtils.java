@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.ozone.om.sync;
 
+import com.google.protobuf.ServiceException;
 import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
@@ -26,10 +27,12 @@ import org.apache.hadoop.ozone.om.OzoneManager;
 import org.apache.hadoop.ozone.om.exceptions.OMException;
 import org.apache.hadoop.ozone.om.exceptions.OMException.ResultCodes;
 import org.apache.hadoop.ozone.om.helpers.BucketReplicationStage;
+import org.apache.hadoop.ozone.om.helpers.BucketReplicationStatus;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationArgs;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.ratis.utils.OzoneManagerRatisUtils;
 import org.apache.hadoop.ozone.om.request.OMClientRequest;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketReplicationArgs;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketReplicationTaskStatus.TaskStatus;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketReplicationTaskUpdateRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMRequest;
@@ -37,8 +40,10 @@ import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMRespo
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ReplicationTaskUpdateArgs;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ReplicationTaskUpdateArgs.TaskUpdateEntry;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ReplicationTaskUpdateArgs.TaskUpdateType;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.SetBucketReplicationStatusRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.Type;
 import org.apache.hadoop.ozone.security.acl.IAccessAuthorizer.ACLType;
+import org.apache.hadoop.util.Time;
 import org.apache.ratis.protocol.ClientId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -109,6 +114,56 @@ public final class BucketReplicationUtils {
     } else {
       throw new OMException("Failed command update request with type " + taskUpdateType +
           " for bucket replication args " + bucketReplicationArgs, failResultCodes);
+    }
+  }
+
+  // TODO(BR): Deduplicate this with the method in BucketReplicationService
+  public static void updateBucketReplicationStatus(
+      OzoneManager ozoneManager,
+      ClientId clientId,
+      long callId,
+      OmBucketReplicationInfo omBucketReplicationInfo,
+      BucketReplicationStatus newReplicationStatus) throws OMException {
+    BucketReplicationArgs bucketReplicationArgs = BucketReplicationArgs.newBuilder()
+        .setVolumeName(omBucketReplicationInfo.getVolumeName())
+        .setBucketName(omBucketReplicationInfo.getBucketName())
+        .setTargetServiceId(omBucketReplicationInfo.getTargetServiceId())
+        .setTargetVolumeName(omBucketReplicationInfo.getTargetVolumeName())
+        .setTargetBucketName(omBucketReplicationInfo.getTargetBucketName())
+        .build();
+    SetBucketReplicationStatusRequest request =
+        SetBucketReplicationStatusRequest.newBuilder()
+            .setBucketReplicationArgs(bucketReplicationArgs)
+            .setExpectedReplicationStatus(omBucketReplicationInfo.getBucketReplicationStatus().toProto())
+            .setNewReplicationStatus(newReplicationStatus.toProto())
+            .setModificationTime(Time.now())
+            .build();
+
+    OMRequest omRequest = OMRequest.newBuilder()
+        .setCmdType(Type.SetBucketReplicationStatus)
+        .setSetBucketReplicationStatusRequest(request)
+        .setClientId(clientId.toString())
+        .build();
+
+    try {
+      OMResponse omResponse = OzoneManagerRatisUtils.submitRequest(ozoneManager, omRequest, clientId, callId);
+      if (omResponse == null) {
+        throw new OMException("No response for request to update bucket replication " + bucketReplicationArgs +
+            " status from " + omBucketReplicationInfo.getBucketReplicationStatus() + " to " + newReplicationStatus,
+            ResultCodes.REPLICATION_TASK_UPDATE_FAILS);
+      }
+      if (omResponse.getSuccess()) {
+        LOG.info("Successfully updated the bucket replication status from {} to {} for bucket replication args {}",
+            omBucketReplicationInfo.getBucketReplicationStatus(), newReplicationStatus, bucketReplicationArgs);
+      } else {
+        throw new OMException("Failed update bucket replication " + bucketReplicationArgs + " from " +
+            omBucketReplicationInfo.getBucketReplicationStatus() + " to " + newReplicationStatus +
+            " with error message " + omResponse.getMessage(), ResultCodes.REPLICATION_TASK_UPDATE_FAILS);
+      }
+    } catch (ServiceException e) {
+      throw new OMException("Failed update bucket replication " + bucketReplicationArgs + " from " +
+          omBucketReplicationInfo.getBucketReplicationStatus() + " to " + newReplicationStatus + ": " +
+          e.getMessage(), ResultCodes.REPLICATION_TASK_UPDATE_FAILS);
     }
   }
 
