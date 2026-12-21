@@ -75,6 +75,8 @@ import org.apache.hadoop.ozone.om.helpers.ListKeysResult;
 import org.apache.hadoop.ozone.om.helpers.ListOpenFilesResult;
 import org.apache.hadoop.ozone.om.helpers.OmBucketArgs;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationArgs;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDeleteKeys;
 import org.apache.hadoop.ozone.om.helpers.OmKeyArgs;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
@@ -111,11 +113,13 @@ import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.Allocat
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.AllocateBlockResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketArgs;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketInfo;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketReplicationInfo;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CancelDelegationTokenResponseProto;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CancelPrepareRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CancelPrepareResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CheckVolumeAccessRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CommitKeyRequest;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CreateBucketReplicationRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CreateBucketRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CreateDirectoryRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CreateFileRequest;
@@ -127,6 +131,7 @@ import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CreateT
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.CreateVolumeRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DBUpdatesRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DBUpdatesResponse;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DeleteBucketReplicationRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DeleteBucketRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DeleteBucketTaggingRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DeleteKeyArgs;
@@ -148,6 +153,8 @@ import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.GetAclR
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.GetAclResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.GetBucketDeletedBytesRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.GetBucketDeletedBytesResponse;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.GetBucketReplicationRequest;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.GetBucketReplicationResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.GetBucketTaggingRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.GetBucketTaggingResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.GetDelegationTokenResponseProto;
@@ -170,6 +177,8 @@ import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.InfoVol
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.InfoVolumeResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.KeyArgs;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.LifecycleConfiguration;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ListBucketReplicationsRequest;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ListBucketReplicationsResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ListBucketsRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ListBucketsResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ListKeysLightResponse;
@@ -3120,6 +3129,72 @@ public final class OzoneManagerProtocolClientSideTranslatorPB
         .build();
 
     handleError(submitRequest(omRequest));
+  }
+
+  @Override
+  public void createBucketReplication(OmBucketReplicationArgs args) throws IOException {
+    CreateBucketReplicationRequest.Builder req = CreateBucketReplicationRequest.newBuilder()
+        .setBucketReplicationArgs(args.toProtobuf());
+
+    OMRequest omRequest = createOMRequest(Type.CreateBucketReplication)
+        .setCreateBucketReplicationRequest(req)
+        .build();
+
+    handleError(submitRequest(omRequest));
+  }
+
+  @Override
+  public void deleteBucketReplication(OmBucketReplicationArgs args) throws IOException {
+    DeleteBucketReplicationRequest.Builder req = DeleteBucketReplicationRequest.newBuilder()
+        .setBucketReplicationArgs(args.toProtobuf());
+
+    OMRequest omRequest = createOMRequest(Type.DeleteBucketReplication)
+        .setDeleteBucketReplicationRequest(req)
+        .build();
+
+    handleError(submitRequest(omRequest));
+  }
+
+  @Override
+  public OmBucketReplicationInfo getBucketReplication(OmBucketReplicationArgs args) throws IOException {
+    GetBucketReplicationRequest.Builder req = GetBucketReplicationRequest.newBuilder()
+        .setBucketReplicationArgs(args.toProtobuf());
+
+    OMRequest omRequest = createOMRequest(Type.GetBucketReplication)
+        .setGetBucketReplicationRequest(req)
+        .build();
+
+    GetBucketReplicationResponse resp = handleError(submitRequest(omRequest)).getGetBucketReplicationResponse();
+    return OmBucketReplicationInfo.getFromProtobuf(resp.getBucketReplicationInfo());
+  }
+
+  @Override
+  public List<OmBucketReplicationInfo> listBucketReplications(String volumeName, String bucketName,
+      String startKey, String prefix, int maxKeys) throws IOException {
+    List<OmBucketReplicationInfo> bucketReplicationInfoList = new ArrayList<>();
+    ListBucketReplicationsRequest.Builder reqBuilder = ListBucketReplicationsRequest.newBuilder();
+    reqBuilder.setVolumeName(volumeName);
+    reqBuilder.setBucketName(bucketName);
+    reqBuilder.setCount(maxKeys);
+
+    if (startKey != null) {
+      reqBuilder.setStartKey(startKey);
+    }
+
+    if (prefix != null) {
+      reqBuilder.setPrefix(prefix);
+    }
+
+    OMRequest omRequest = createOMRequest(Type.ListBucketReplications)
+        .setListBucketReplicationsRequest(reqBuilder.build())
+        .build();
+
+    ListBucketReplicationsResponse resp =
+        handleError(submitRequest(omRequest)).getListBucketReplicationsResponse();
+    for (BucketReplicationInfo bucketReplicationInfo : resp.getBucketReplicationInfoList()) {
+      bucketReplicationInfoList.add(OmBucketReplicationInfo.getFromProtobuf(bucketReplicationInfo));
+    }
+    return bucketReplicationInfoList;
   }
 
   private SafeMode toProtoBuf(SafeModeAction action) {

@@ -56,6 +56,7 @@ import org.apache.hadoop.ozone.om.helpers.DeleteTenantState;
 import org.apache.hadoop.ozone.om.helpers.ErrorInfo;
 import org.apache.hadoop.ozone.om.helpers.LeaseKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmBucketArgs;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyArgs;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyLocationInfo;
@@ -1814,4 +1815,31 @@ public interface ClientProtocol {
    * @throws IOException
    */
   void deleteBucketTagging(String volumeName, String bucketName) throws IOException;
+
+  /**
+   * Create bucket replication.
+   */
+  void createBucketReplication(String volumeName, String bucketName,
+      String targetServiceId, String targetVolumeName, String targetBucketName) throws IOException;
+
+  /**
+   * Delete bucket replication.
+   */
+  void deleteBucketReplication(String volumeName, String bucketName,
+      String targetServiceId, String targetVolumeName, String targetBucketName)
+      throws IOException;
+
+  /**
+   * Get bucket replication.
+   */
+  OmBucketReplicationInfo getBucketReplication(String volumeName,
+      String bucketName, String targetServiceId, String targetVolumeName,
+      String targetBucketName) throws IOException;
+
+  /**
+   * List bucket replications.
+   */
+  List<OmBucketReplicationInfo> listBucketReplications(String volumeName,
+      String bucketName, String startKey, String prefix, int maxKeys)
+      throws IOException;
 }

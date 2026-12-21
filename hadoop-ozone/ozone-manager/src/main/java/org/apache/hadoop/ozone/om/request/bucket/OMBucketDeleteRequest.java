@@ -74,6 +74,7 @@ public class OMBucketDeleteRequest extends OMClientRequest {
   }
 
   @Override
+  @SuppressWarnings("methodlength")
   public OMClientResponse validateAndUpdateCache(OzoneManager ozoneManager, ExecutionContext context) {
     final long transactionLogIndex = context.getIndex();
     OMMetrics omMetrics = ozoneManager.getMetrics();
@@ -155,6 +156,15 @@ public class OMBucketDeleteRequest extends OMClientRequest {
         throw new OMException(
             "Bucket " + bucketName + " can't be deleted when it has snapshots",
             CONTAINS_SNAPSHOT);
+      }
+
+      if (omMetadataManager.containsBucketReplication(volumeName, bucketName)) {
+        LOG.debug("Volume '{}', Bucket '{}' can't be deleted when it has " +
+            "bucket replications", volumeName, bucketName);
+        throw new OMException(
+            String.format("Volume %s, Bucket %s can't be deleted when it " +
+                "has bucket replications", volumeName, bucketName),
+            ResultCodes.BUCKET_NOT_EMPTY);
       }
 
       if (omBucketInfo.getBucketLayout().isFileSystemOptimized()) {

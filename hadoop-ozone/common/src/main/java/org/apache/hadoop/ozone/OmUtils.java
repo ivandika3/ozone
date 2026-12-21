@@ -270,6 +270,8 @@ public final class OmUtils {
     case StartQuotaRepair:
     case GetLifecycleConfiguration:
     case GetLifecycleServiceStatus:
+    case GetBucketReplication:
+    case ListBucketReplications:
       return true;
     case CreateVolume:
     case SetVolumeProperty:
@@ -340,6 +342,8 @@ public final class OmUtils {
     case DeleteLifecycleConfiguration:
     case SetLifecycleServiceStatus:
     case SaveLifecycleScanState:
+    case CreateBucketReplication:
+    case DeleteBucketReplication:
       return false;
     case UnknownCommand:
       return false;
@@ -400,6 +404,8 @@ public final class OmUtils {
     case GetLifecycleConfiguration:
     case GetLifecycleServiceStatus:
     case GetBucketDeletedBytes:
+    case GetBucketReplication:
+    case ListBucketReplications:
       return true;
     case GetBucketTagging:
       return true;
@@ -487,6 +493,8 @@ public final class OmUtils {
     case DeleteLifecycleConfiguration:
     case SetLifecycleServiceStatus:
     case SaveLifecycleScanState:
+    case CreateBucketReplication:
+    case DeleteBucketReplication:
     case UnknownCommand:
       return false;
     case EchoRPC:

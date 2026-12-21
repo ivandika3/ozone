@@ -332,6 +332,10 @@ public final class OzoneConsts {
   public static final String UNDELETED_KEYS_LIST = "unDeletedKeysList";
   public static final String SOURCE_VOLUME = "sourceVolume";
   public static final String SOURCE_BUCKET = "sourceBucket";
+  public static final String TARGET_VOLUME = "targetVolume";
+  public static final String TARGET_BUCKET = "targetBucket";
+  public static final String TARGET_SERVICE_ID = "targetServiceId";
+  public static final String BUCKET_REPLICATION_STAGE = "bucketReplicationStage";
   public static final String BUCKET_LAYOUT = "bucketLayout";
   public static final String TENANT = "tenant";
   public static final String USER_PREFIX = "userPrefix";

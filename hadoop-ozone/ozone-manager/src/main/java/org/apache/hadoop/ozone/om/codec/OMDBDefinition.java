@@ -29,6 +29,7 @@ import org.apache.hadoop.hdds.utils.db.StringCodec;
 import org.apache.hadoop.ozone.OzoneConsts;
 import org.apache.hadoop.ozone.om.OMConfigKeys;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBAccessIdInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBTenantState;
 import org.apache.hadoop.ozone.om.helpers.OmDBUserPrincipalInfo;
@@ -142,6 +143,17 @@ import org.apache.ozone.compaction.log.CompactionLogEntry;
  *   1. /volumeId/bucketId/parentId/dirName
  *   2. /volumeId/bucketId/parentId/fileName
  *   3. /volumeName/bucketName/keyName
+ *
+ * <pre>
+ * {@code
+ * Bucket Replication Tables:
+ * |--------------------------------------------------------------------------------------------------------|
+ * |            Column Family |                                                         Mapping             |
+ * |--------------------------------------------------------------------------------------------------------|
+ * |   bucketReplicationTable | /volume/bucket/targetServiceId/targetVolume/targetBucket :- ReplicationInfo |
+ * |--------------------------------------------------------------------------------------------------------|
+ * }
+ * </pre>
  */
 public final class OMDBDefinition extends DBDefinition.WithMap {
 
@@ -357,6 +369,15 @@ public final class OMDBDefinition extends DBDefinition.WithMap {
       OmLifecycleScanState.getCodec());
 
   //---------------------------------------------------------------------------
+  // Bucket Replication Tables:
+  public static final String BUCKET_REPLICATION_TABLE = "bucketReplicationTable";
+  /** bucketReplicationTable: /volume/bucket/targetServiceId/targetVolume/targetBucket :- OmBucketReplicationInfo. */
+  public static final DBColumnFamilyDefinition<String, OmBucketReplicationInfo> BUCKET_REPLICATION_TABLE_DEF
+      = new DBColumnFamilyDefinition<>(BUCKET_REPLICATION_TABLE,
+      StringCodec.get(),
+      OmBucketReplicationInfo.getCodec());
+
+  //---------------------------------------------------------------------------
   private static final Map<String, DBColumnFamilyDefinition<?, ?>> COLUMN_FAMILIES
       = DBColumnFamilyDefinition.newUnmodifiableMap(
           BUCKET_TABLE_DEF,
@@ -384,7 +405,8 @@ public final class OMDBDefinition extends DBDefinition.WithMap {
           VOLUME_TABLE_DEF,
           S3_REVOKED_STS_TOKEN_TABLE_DEF,
           LIFECYCLE_CONFIGURATION_TABLE_DEF,
-          LIFECYCLE_SCAN_STATE_TABLE_DEF);
+          LIFECYCLE_SCAN_STATE_TABLE_DEF,
+          BUCKET_REPLICATION_TABLE_DEF);
 
   private static final OMDBDefinition INSTANCE = new OMDBDefinition();
 

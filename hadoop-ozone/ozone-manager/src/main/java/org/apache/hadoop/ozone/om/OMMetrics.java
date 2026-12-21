@@ -265,6 +265,17 @@ public class OMMetrics implements OmMetadataReaderMetrics {
   private @Metric MutableCounterLong ecKeyCreateFailsTotal;
   private @Metric MutableCounterLong ecBucketCreateTotal;
   private @Metric MutableCounterLong ecBucketCreateFailsTotal;
+
+  // Metrics related to OM bucket replication
+  private @Metric MutableCounterLong numCreateBucketReplication;
+  private @Metric MutableCounterLong numCreateBucketReplicationFails;
+  private @Metric MutableCounterLong numDeleteBucketReplication;
+  private @Metric MutableCounterLong numDeleteBucketReplicationFails;
+  private @Metric MutableCounterLong numGetBucketReplication;
+  private @Metric MutableCounterLong numGetBucketReplicationFails;
+  private @Metric MutableCounterLong numBucketReplicationLists;
+  private @Metric MutableCounterLong numBucketReplicationListFails;
+
   private final DBCheckpointMetrics dbCheckpointMetrics;
   private OMSnapshotDirectoryMetrics snapshotDirectoryMetrics;
 
@@ -1686,6 +1697,70 @@ public class OMMetrics implements OmMetadataReaderMetrics {
     synchronized (ratisEvents) {
       return String.join("\n", ratisEvents);
     }
+  }
+
+  public void incNumCreateBucketReplication() {
+    numCreateBucketReplication.incr();
+  }
+
+  public long getNumCreateBucketReplication() {
+    return numCreateBucketReplication.value();
+  }
+
+  public void incNumCreateBucketReplicationFails() {
+    numCreateBucketReplicationFails.incr();
+  }
+
+  public long getNumCreateBucketReplicationFails() {
+    return numCreateBucketReplicationFails.value();
+  }
+
+  public void incNumDeleteBucketReplication() {
+    numDeleteBucketReplication.incr();
+  }
+
+  public long getNumDeleteBucketReplication() {
+    return numDeleteBucketReplication.value();
+  }
+
+  public void incNumDeleteBucketReplicationFails() {
+    numDeleteBucketReplicationFails.incr();
+  }
+
+  public long getNumDeleteBucketReplicationFails() {
+    return numDeleteBucketReplicationFails.value();
+  }
+
+  public void incNumGetBucketReplication() {
+    numGetBucketReplication.incr();
+  }
+
+  public long getNumGetBucketReplication() {
+    return numGetBucketReplication.value();
+  }
+
+  public void incNumGetBucketReplicationFails() {
+    numGetBucketReplicationFails.incr();
+  }
+
+  public long getNumGetBucketReplicationFails() {
+    return numGetBucketReplicationFails.value();
+  }
+
+  public void incNumBucketReplicationLists() {
+    numBucketReplicationLists.incr();
+  }
+
+  public long getNumBucketReplicationLists() {
+    return numBucketReplicationLists.value();
+  }
+
+  public void incNumBucketReplicationListFails() {
+    numBucketReplicationListFails.incr();
+  }
+
+  public long getNumBucketReplicationListFails() {
+    return numBucketReplicationListFails.value();
   }
 
   public void unRegister() {

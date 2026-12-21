@@ -18,12 +18,14 @@
 package org.apache.hadoop.ozone.om;
 
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationFactor.ONE;
+import static org.apache.hadoop.ozone.OzoneConsts.OM_KEY_PREFIX;
 import static org.apache.hadoop.ozone.OzoneConsts.TRANSACTION_INFO_KEY;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_DB_DIRS;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_MPU_EXPIRE_THRESHOLD;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_MPU_EXPIRE_THRESHOLD_DEFAULT;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_OPEN_KEY_EXPIRE_THRESHOLD;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_OPEN_KEY_EXPIRE_THRESHOLD_DEFAULT;
+import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.BUCKET_REPLICATION_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.BUCKET_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.COMPACTION_LOG_TABLE;
 import static org.apache.hadoop.ozone.om.codec.OMDBDefinition.DELEGATION_TOKEN_TABLE;
@@ -90,8 +92,11 @@ import org.apache.hadoop.ozone.om.codec.OMDBDefinition;
 import org.apache.hadoop.ozone.om.exceptions.OMException;
 import org.apache.hadoop.ozone.om.exceptions.OMException.ResultCodes;
 import org.apache.hadoop.ozone.om.helpers.BucketLayout;
+import org.apache.hadoop.ozone.om.helpers.BucketReplicationStage;
+import org.apache.hadoop.ozone.om.helpers.BucketReplicationStatus;
 import org.apache.hadoop.ozone.om.helpers.ListOpenFilesResult;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyLocationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyLocationInfoGroup;
@@ -151,7 +156,8 @@ public class TestOmMetadataManager {
       COMPACTION_LOG_TABLE,
       S3_REVOKED_STS_TOKEN_TABLE,
       LIFECYCLE_CONFIGURATION_TABLE,
-      LIFECYCLE_SCAN_STATE_TABLE
+      LIFECYCLE_SCAN_STATE_TABLE,
+      BUCKET_REPLICATION_TABLE
   };
 
   private OMMetadataManager omMetadataManager;
@@ -1621,5 +1627,133 @@ public class TestOmMetadataManager {
         .map(OmKeyInfo::getKeyName)
         .collect(Collectors.toList());
     assertEquals(Collections.singletonList(newlinePrefixed), newlinePrefixMatches);
+  }
+
+  @Test
+  public void testListBucketReplications() throws Exception {
+    String sourceVolume = "volumeA";
+    String sourceBucket = "bucketA";
+
+    OMRequestTestUtils.addVolumeAndBucketToDB(sourceVolume, sourceBucket, omMetadataManager);
+
+    String targetService1 = "targetService1";
+    String targetService2 = "targetService2";
+
+    String targetVolume1 = "targetVolume1";
+    String targetVolume2 = "targetVolume2";
+    String targetBucketPrefix1 = "targetBucketOnePrefix";
+    String targetBucketPrefix2 = "targetBucketTwoPrefix";
+
+    TreeSet<String> bucketReplicationAToService1Set = new TreeSet<>();
+    TreeSet<String> bucketReplicationAToService2Set = new TreeSet<>();
+
+    for (int i = 1; i <= 100; i++) {
+      String bucketReplicationId = UUID.randomUUID().toString();
+      long now = Time.now();
+      if (i % 2 == 0) {
+        String bucketReplicationKey = omMetadataManager.getBucketReplicationKey(sourceVolume, sourceBucket,
+            targetService1, targetVolume1, targetBucketPrefix1 + i);
+        bucketReplicationAToService1Set.add(bucketReplicationKey);
+        OmBucketReplicationInfo bucketReplicationInfo = OmBucketReplicationInfo.newBuilder()
+            .setId(bucketReplicationId)
+            .setVolumeName(sourceVolume)
+            .setBucketName(sourceBucket)
+            .setTargetServiceId(targetService1)
+            .setTargetVolumeName(targetVolume1)
+            .setTargetBucketName(targetBucketPrefix1 + i)
+            .setBucketReplicationStatus(BucketReplicationStatus.RUNNING)
+            .setBucketReplicationStage(BucketReplicationStage.BATCH_REPLICATION)
+            .setCreationTime(now)
+            .setModificationTime(now)
+            .setObjectID(1L)
+            .setUpdateID(1L)
+            .build();
+        omMetadataManager.getBucketReplicationInfoTable().addCacheEntry(
+            new CacheKey<>(bucketReplicationKey), CacheValue.get(1, bucketReplicationInfo));
+      } else {
+        String bucketReplicationKey = omMetadataManager.getBucketReplicationKey(sourceVolume, sourceBucket,
+            targetService2, targetVolume2, targetBucketPrefix2 + i);
+        bucketReplicationAToService2Set.add(bucketReplicationKey);
+        OmBucketReplicationInfo bucketReplicationInfo = OmBucketReplicationInfo.newBuilder()
+            .setId(bucketReplicationId)
+            .setVolumeName(sourceVolume)
+            .setBucketName(sourceBucket)
+            .setTargetServiceId(targetService2)
+            .setTargetVolumeName(targetVolume2)
+            .setTargetBucketName(targetBucketPrefix2 + i)
+            .setBucketReplicationStatus(BucketReplicationStatus.RUNNING)
+            .setBucketReplicationStage(BucketReplicationStage.BATCH_REPLICATION)
+            .setCreationTime(now)
+            .setModificationTime(now)
+            .setObjectID(1L)
+            .setUpdateID(1L)
+            .build();
+        omMetadataManager.getBucketReplicationInfoTable().addCacheEntry(
+            new CacheKey<>(bucketReplicationKey), CacheValue.get(1, bucketReplicationInfo));
+      }
+    }
+
+    // List all buckets with have prefix "targetBucketOnePrefix"
+    String prefix1 = targetService1 + OM_KEY_PREFIX + targetVolume1 + OM_KEY_PREFIX + targetBucketPrefix1;
+    List<OmBucketReplicationInfo> omBucketReplicationInfoList =
+        omMetadataManager.listBucketReplications(sourceVolume, sourceBucket, null, prefix1, 100);
+    assertEquals(50, omBucketReplicationInfoList.size());
+
+    String startBucketReplication = prefix1 + 10;
+    omBucketReplicationInfoList =
+        omMetadataManager.listBucketReplications(sourceVolume, sourceBucket, startBucketReplication, prefix1, 100);
+
+    String prefix1BucketReplicationKey = omMetadataManager.getBucketReplicationKey(
+        sourceVolume, sourceBucket, targetService1, targetVolume1, targetBucketPrefix1 + 10);
+    assertEquals(bucketReplicationAToService1Set.tailSet(prefix1BucketReplicationKey).size() - 1,
+        omBucketReplicationInfoList.size());
+
+    startBucketReplication = prefix1 + 38;
+    prefix1BucketReplicationKey = omMetadataManager.getBucketReplicationKey(
+        sourceVolume, sourceBucket, targetService1, targetVolume1, targetBucketPrefix1 + 38);
+    omBucketReplicationInfoList =
+        omMetadataManager.listBucketReplications(sourceVolume, sourceBucket, startBucketReplication, prefix1, 100);
+
+    assertEquals(bucketReplicationAToService1Set.tailSet(prefix1BucketReplicationKey).size() - 1,
+        omBucketReplicationInfoList.size());
+
+    String prefix2 = targetService2 + OM_KEY_PREFIX + targetVolume2 + OM_KEY_PREFIX + targetBucketPrefix2;
+
+    omBucketReplicationInfoList = omMetadataManager.listBucketReplications(sourceVolume, sourceBucket,
+        startBucketReplication, prefix2, 100);
+
+    assertEquals(50, omBucketReplicationInfoList.size());
+
+    // Try to get buckets by count 10,
+    startBucketReplication = null;
+    TreeSet<String> expectedBucketReplications = new TreeSet<>();
+    for (int i = 0; i < 5; i++) {
+
+      omBucketReplicationInfoList = omMetadataManager.listBucketReplications(sourceVolume,
+          sourceBucket, startBucketReplication, prefix2, 10);
+
+      assertEquals(10, omBucketReplicationInfoList.size());
+
+      for (OmBucketReplicationInfo bucketReplicationInfo : omBucketReplicationInfoList) {
+        String bucketReplicationKey = omMetadataManager.getBucketReplicationKey(
+            bucketReplicationInfo.getVolumeName(),
+            bucketReplicationInfo.getBucketName(),
+            bucketReplicationInfo.getTargetServiceId(),
+            bucketReplicationInfo.getTargetVolumeName(),
+            bucketReplicationInfo.getTargetBucketName());
+        expectedBucketReplications.add(bucketReplicationKey);
+        startBucketReplication = bucketReplicationInfo.getTargetServiceId() + OM_KEY_PREFIX +
+            bucketReplicationInfo.getTargetVolumeName() + OM_KEY_PREFIX +
+            bucketReplicationInfo.getTargetBucketName();
+      }
+    }
+
+    assertEquals(bucketReplicationAToService2Set, expectedBucketReplications);
+
+    // As now we have iterated all 50 buckets, calling next time should return empty list
+    omBucketReplicationInfoList = omMetadataManager.listBucketReplications(sourceVolume,
+        sourceBucket, startBucketReplication, prefix2, 10);
+
+    assertEquals(0, omBucketReplicationInfoList.size());
   }
 }

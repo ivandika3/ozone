@@ -1,0 +1,131 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements. See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.hadoop.ozone.om.sync;
+
+import static org.apache.hadoop.ozone.om.lock.OzoneManagerLock.LeveledResource.BUCKET_REPLICATION_LOCK;
+
+import com.google.common.base.Strings;
+import java.io.IOException;
+import java.util.List;
+import java.util.Objects;
+import org.apache.hadoop.ozone.om.OMMetadataManager;
+import org.apache.hadoop.ozone.om.OzoneManager;
+import org.apache.hadoop.ozone.om.exceptions.OMException;
+import org.apache.hadoop.ozone.om.exceptions.OMException.ResultCodes;
+import org.apache.hadoop.ozone.om.ha.OMService;
+import org.apache.hadoop.ozone.om.ha.OMServiceManager;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * All modification of the status of replication task should occur within this class.
+ */
+public class BucketReplicationManagerImpl implements BucketReplicationManager, OMService {
+  private static final Logger LOG =
+      LoggerFactory.getLogger(BucketReplicationManagerImpl.class);
+
+  private final OMMetadataManager metadataManager;
+
+  public BucketReplicationManagerImpl(OzoneManager ozoneManager, OMServiceManager serviceManager) {
+    serviceManager.register(this);
+    this.metadataManager = ozoneManager.getMetadataManager();
+  }
+
+  @Override
+  public void start() {
+    // TODO(BR): Add when introducing BucketReplicationService
+  }
+
+  @Override
+  public void stop() {
+    // TODO(BR): Add when introducing BucketReplicationService
+  }
+
+  /////////////////////////////////////////////////
+  /// User operations
+  /////////////////////////////////////////////////
+
+  @Override
+  public List<OmBucketReplicationInfo> listBucketReplications(String volumeName, String bucketName,
+      String prevKey, String prefix, int maxKeys) throws IOException {
+    if (Strings.isNullOrEmpty(volumeName)) {
+      throw new OMException("Volume name is required.", ResultCodes.VOLUME_NOT_FOUND);
+    }
+
+    if (Strings.isNullOrEmpty(bucketName)) {
+      throw new OMException("Bucket name is required.", ResultCodes.BUCKET_NOT_FOUND);
+    }
+    return metadataManager.listBucketReplications(volumeName, bucketName, prevKey, prefix, maxKeys);
+  }
+
+  @Override
+  public OmBucketReplicationInfo getBucketReplication(String volumeName, String bucketName,
+      String targetOmServiceId, String targetVolumeName, String targetBucketName) throws IOException {
+    Objects.requireNonNull(volumeName);
+    Objects.requireNonNull(bucketName);
+    Objects.requireNonNull(targetOmServiceId);
+    Objects.requireNonNull(targetVolumeName);
+    Objects.requireNonNull(targetBucketName);
+    metadataManager.getLock().acquireReadLock(BUCKET_REPLICATION_LOCK,
+        volumeName, bucketName, targetOmServiceId, targetVolumeName, targetBucketName);
+    try {
+      String bucketReplicationKey = metadataManager.getBucketReplicationKey(
+          volumeName, bucketName, targetOmServiceId, targetVolumeName, targetBucketName);
+      OmBucketReplicationInfo bucketReplicationInfo = metadataManager.getBucketReplicationInfoTable()
+          .get(bucketReplicationKey);
+      if (bucketReplicationInfo == null) {
+        throw new OMException("Bucket replication does not exist", ResultCodes.BUCKET_REPLICATION_NOT_FOUND);
+      }
+      return bucketReplicationInfo;
+    } catch (IOException ex) {
+      if (!(ex instanceof OMException)) {
+        LOG.error("Exception while getting bucket replication info for " +
+            "source volume {}, source bucket {}, target service ID {}, target volume {}, " +
+            "target bucket {}", volumeName, bucketName, targetOmServiceId,
+            targetVolumeName, targetBucketName, ex);
+      }
+      throw ex;
+    } finally {
+      metadataManager.getLock().releaseReadLock(BUCKET_REPLICATION_LOCK,
+          volumeName, bucketName, targetOmServiceId, targetVolumeName, targetBucketName);
+    }
+  }
+
+  /////////////////////////////////////////////////
+  /// OM service event handlers
+  /////////////////////////////////////////////////
+
+  @Override
+  public void notifyStatusChanged() {
+
+    // TODO(BR): If it's not a leader, stop the current thread that is running
+    //  WARN: Don't block here
+  }
+
+  @Override
+  public boolean shouldRun() {
+    // TODO(BR): Use this if needed
+    return true;
+  }
+
+  @Override
+  public String getServiceName() {
+    return BucketReplicationManager.class.getSimpleName();
+  }
+}

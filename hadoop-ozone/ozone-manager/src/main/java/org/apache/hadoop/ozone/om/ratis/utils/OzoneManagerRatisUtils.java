@@ -95,6 +95,8 @@ import org.apache.hadoop.ozone.om.request.snapshot.OMSnapshotMoveTableKeysReques
 import org.apache.hadoop.ozone.om.request.snapshot.OMSnapshotPurgeRequest;
 import org.apache.hadoop.ozone.om.request.snapshot.OMSnapshotRenameRequest;
 import org.apache.hadoop.ozone.om.request.snapshot.OMSnapshotSetPropertyRequest;
+import org.apache.hadoop.ozone.om.request.sync.OMBucketReplicationCreateRequest;
+import org.apache.hadoop.ozone.om.request.sync.OMBucketReplicationDeleteRequest;
 import org.apache.hadoop.ozone.om.request.upgrade.OMCancelPrepareRequest;
 import org.apache.hadoop.ozone.om.request.upgrade.OMFinalizeUpgradeRequest;
 import org.apache.hadoop.ozone.om.request.upgrade.OMPrepareRequest;
@@ -374,6 +376,10 @@ public final class OzoneManagerRatisUtils {
       return new S3PutBucketTaggingRequest(omRequest);
     case DeleteBucketTagging:
       return new S3DeleteBucketTaggingRequest(omRequest);
+    case CreateBucketReplication:
+      return new OMBucketReplicationCreateRequest(omRequest);
+    case DeleteBucketReplication:
+      return new OMBucketReplicationDeleteRequest(omRequest);
     default:
       throw new OMException("Unrecognized write command type request "
           + cmdType, OMException.ResultCodes.INVALID_REQUEST);

@@ -660,6 +660,13 @@ message JobworkerPort {
     required uint32 value = 2;
 }
 
+enum BucketReplicationStageProto {
+    INVALID_REPLICATION_STAGE = 0;
+    BATCH_REPLICATION = 1;
+    INCREMENTAL_REPLICATION = 2;
+    LIVE_REPLICATION = 3;
+}
+
 enum JobworkerPortType {
     UNKNOWN_PORT = 0;
     HTTP = 1;

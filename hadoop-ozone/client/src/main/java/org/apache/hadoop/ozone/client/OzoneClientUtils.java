@@ -105,6 +105,37 @@ public final class OzoneClientUtils {
   }
 
   /**
+   * Resolve the source bucket of the given bucket by following its bucket links.
+   *
+   * @return the source bucket if the bucket is a link bucket, otherwise the bucket itself.
+   * For a dangling link bucket, the dangling link bucket is returned with
+   * {@link OzoneBucket#isSourcePathExist()} set to false.
+   */
+  public static OzoneBucket resolveLinkBucket(OzoneBucket bucket, ObjectStore objectStore,
+      Set<Pair<String, String>> visited) throws IOException {
+    if (!bucket.isLink()) {
+      return bucket;
+    }
+    if (!visited.add(Pair.of(bucket.getVolumeName(), bucket.getName()))) {
+      throw new OMException("Detected loop in bucket links. Bucket name: " +
+          bucket.getName() + ", Volume name: " + bucket.getVolumeName(),
+          DETECTED_LOOP_IN_BUCKET_LINKS);
+    }
+
+    OzoneBucket sourceBucket;
+    try {
+      sourceBucket = objectStore.getVolume(bucket.getSourceVolume()).getBucket(bucket.getSourceBucket());
+    } catch (OMException ex) {
+      if (ex.getResult().equals(VOLUME_NOT_FOUND) || ex.getResult().equals(BUCKET_NOT_FOUND)) {
+        bucket.setSourcePathExist(false);
+        return bucket;
+      }
+      throw ex;
+    }
+    return resolveLinkBucket(sourceBucket, objectStore, visited);
+  }
+
+  /**
    * This API used to resolve the client side configuration preference for file
    * system layer implementations.
    *

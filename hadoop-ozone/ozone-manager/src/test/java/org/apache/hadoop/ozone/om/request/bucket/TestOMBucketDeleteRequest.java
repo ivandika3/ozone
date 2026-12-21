@@ -29,6 +29,9 @@ import org.apache.hadoop.hdds.client.RatisReplicationConfig;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.utils.db.cache.CacheKey;
 import org.apache.hadoop.hdds.utils.db.cache.CacheValue;
+import org.apache.hadoop.ozone.om.helpers.BucketReplicationStage;
+import org.apache.hadoop.ozone.om.helpers.BucketReplicationStatus;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyLocationInfoGroup;
 import org.apache.hadoop.ozone.om.helpers.OmMultipartKeyInfo;
@@ -149,6 +152,68 @@ public class TestOMBucketDeleteRequest extends BucketRequestTests {
     // Bucket delete request should succeed now
     omClientResponse =
         omBucketDeleteRequest.validateAndUpdateCache(ozoneManager, 3L);
+
+    assertEquals(OzoneManagerProtocolProtos.Status.OK,
+        omClientResponse.getOMResponse().getStatus());
+    assertNull(omMetadataManager.getBucketTable().get(
+        omMetadataManager.getBucketKey(volumeName, bucketName)));
+  }
+
+  @Test
+  public void testBucketDeleteContainsBucketReplications() throws Exception {
+    String volumeName = UUID.randomUUID().toString();
+    String bucketName = UUID.randomUUID().toString();
+    String targetService = "target-service";
+    String targetVolumeName = "target-volume";
+    String targetBucketName = "target-bucket";
+
+    OMRequest omRequest =
+        createDeleteBucketRequest(volumeName, bucketName);
+
+    OMRequestTestUtils.addVolumeAndBucketToDB(volumeName, bucketName,
+        omMetadataManager);
+
+    OMBucketDeleteRequest omBucketDeleteRequest = new OMBucketDeleteRequest(omRequest);
+
+    // Create bucket replication info
+    String bucketReplicationId = UUID.randomUUID().toString();
+    long now = Time.now();
+    OmBucketReplicationInfo bucketReplicationInfo = OmBucketReplicationInfo.newBuilder()
+        .setId(bucketReplicationId)
+        .setVolumeName(volumeName)
+        .setBucketName(bucketName)
+        .setTargetServiceId(targetService)
+        .setTargetVolumeName(targetVolumeName)
+        .setTargetBucketName(targetBucketName)
+        .setBucketReplicationStatus(BucketReplicationStatus.RUNNING)
+        .setBucketReplicationStage(BucketReplicationStage.BATCH_REPLICATION)
+        .setCreationTime(now)
+        .setModificationTime(now)
+        .setObjectID(1L)
+        .setUpdateID(1L)
+        .build();
+    String bucketReplicationKey = omMetadataManager.getBucketReplicationKey(
+        volumeName, bucketName, targetService, targetVolumeName, targetBucketName);
+
+    omMetadataManager.getBucketReplicationInfoTable().addCacheEntry(
+        new CacheKey<>(bucketReplicationKey), CacheValue.get(1, bucketReplicationInfo));
+
+    // Bucket delete request should fail since there are still existing bucket replication info
+    OMClientResponse omClientResponse =
+        omBucketDeleteRequest.validateAndUpdateCache(ozoneManager, 1L);
+
+    assertEquals(OzoneManagerProtocolProtos.Status.BUCKET_NOT_EMPTY,
+        omClientResponse.getOMResponse().getStatus());
+    assertNotNull(omMetadataManager.getBucketTable().get(
+        omMetadataManager.getBucketKey(volumeName, bucketName)));
+
+    // Remove the bucket replication info
+    omMetadataManager.getBucketReplicationInfoTable().addCacheEntry(
+        new CacheKey<>(bucketReplicationKey), CacheValue.get(3L));
+
+    // Bucket delete request should succeed now
+    omClientResponse =
+        omBucketDeleteRequest.validateAndUpdateCache(ozoneManager, 4L);
 
     assertEquals(OzoneManagerProtocolProtos.Status.OK,
         omClientResponse.getOMResponse().getStatus());

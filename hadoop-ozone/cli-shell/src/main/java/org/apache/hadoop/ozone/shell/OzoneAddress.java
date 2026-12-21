@@ -418,6 +418,36 @@ public class OzoneAddress {
     }
   }
 
+  /**
+   * Ensures that the URI host is a configured OM service ID and returns it.
+   */
+  public String ensureHostIsServiceId(MutableConfigurationSource conf)
+      throws OzoneClientException {
+    if (Strings.isNullOrEmpty(ozoneURI.getHost()) ||
+        ozoneURI.getAuthority().equals(EMPTY_HOST)) {
+      throw new OzoneClientException(
+          "Service ID must be specified in the URI (for example, " +
+              "o3://service1/vol1/buck1 ) "
+      );
+    }
+
+    if (!OmUtils.isOmHAServiceId(conf, ozoneURI.getHost())) {
+      throw new OzoneClientException(
+          "Unknown Service ID: " + ozoneURI.getHost() + ". The specified " +
+              "service ID does not exist in the configuration."
+      );
+    }
+
+    if (ozoneURI.getPort() != -1) {
+      throw new OzoneClientException(
+          "Port " + ozoneURI.getPort() + " specified in URI but host '"
+              + ozoneURI.getHost() + "' is a logical (HA) OzoneManager "
+              + "and does not use port information.");
+    }
+
+    return ozoneURI.getHost();
+  }
+
   public void ensureRootAddress() throws  OzoneClientException {
     if (!keyName.isEmpty() || !bucketName.isEmpty()
         || !volumeName.isEmpty()) {

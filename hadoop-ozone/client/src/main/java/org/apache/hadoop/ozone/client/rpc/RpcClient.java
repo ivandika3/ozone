@@ -144,6 +144,8 @@ import org.apache.hadoop.ozone.om.helpers.KeyInfoWithVolumeContext;
 import org.apache.hadoop.ozone.om.helpers.LeaseKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmBucketArgs;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationArgs;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDeleteKeys;
 import org.apache.hadoop.ozone.om.helpers.OmKeyArgs;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
@@ -3207,6 +3209,75 @@ public class RpcClient implements ClientProtocol {
         .setBucketName(bucketName)
         .build();
     ozoneManagerClient.deleteBucketTagging(bucketArgs);
+  }
+
+  @Override
+  public void createBucketReplication(String volumeName, String bucketName,
+      String targetServiceId, String targetVolumeName, String targetBucketName) throws IOException {
+    verifyVolumeName(volumeName);
+    verifyBucketName(bucketName);
+    verifyVolumeName(targetVolumeName);
+    verifyBucketName(targetBucketName);
+
+    OmBucketReplicationArgs.Builder builder =
+        OmBucketReplicationArgs.newBuilder()
+            .setVolumeName(volumeName)
+            .setBucketName(bucketName)
+            .setTargetServiceId(targetServiceId)
+            .setTargetVolumeName(targetVolumeName)
+            .setTargetBucketName(targetBucketName);
+
+    ozoneManagerClient.createBucketReplication(builder.build());
+  }
+
+  @Override
+  public void deleteBucketReplication(String volumeName, String bucketName,
+      String targetServiceId, String targetVolumeName, String targetBucketName)
+      throws IOException {
+    verifyVolumeName(volumeName);
+    verifyBucketName(bucketName);
+    verifyVolumeName(targetVolumeName);
+    verifyBucketName(targetBucketName);
+
+    OmBucketReplicationArgs.Builder builder =
+        OmBucketReplicationArgs.newBuilder()
+            .setVolumeName(volumeName)
+            .setBucketName(bucketName)
+            .setTargetServiceId(targetServiceId)
+            .setTargetVolumeName(targetVolumeName)
+            .setTargetBucketName(targetBucketName);
+
+    ozoneManagerClient.deleteBucketReplication(builder.build());
+  }
+
+  @Override
+  public OmBucketReplicationInfo getBucketReplication(String volumeName,
+      String bucketName, String targetServiceId, String targetVolumeName,
+      String targetBucketName) throws IOException {
+    verifyVolumeName(volumeName);
+    verifyBucketName(bucketName);
+    verifyVolumeName(targetVolumeName);
+    verifyBucketName(targetBucketName);
+
+    OmBucketReplicationArgs.Builder builder =
+        OmBucketReplicationArgs.newBuilder()
+            .setVolumeName(volumeName)
+            .setBucketName(bucketName)
+            .setTargetServiceId(targetServiceId)
+            .setTargetVolumeName(targetVolumeName)
+            .setTargetBucketName(targetBucketName);
+
+    return ozoneManagerClient.getBucketReplication(builder.build());
+  }
+
+  @Override
+  public List<OmBucketReplicationInfo> listBucketReplications(
+      String volumeName, String bucketName, String startKey, String prefix,
+      int maxKeys) throws IOException {
+    verifyVolumeName(volumeName);
+    verifyBucketName(bucketName);
+    return ozoneManagerClient.listBucketReplications(volumeName, bucketName,
+        startKey, prefix, maxKeys);
   }
 
   private static ExecutorService createThreadPoolExecutor(

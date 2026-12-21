@@ -72,11 +72,14 @@ import org.apache.hadoop.ozone.om.exceptions.OMException;
 import org.apache.hadoop.ozone.om.helpers.BucketLayout;
 import org.apache.hadoop.ozone.om.helpers.OmBucketArgs;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationArgs;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyArgs;
 import org.apache.hadoop.ozone.om.helpers.OmKeyLocationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmVolumeArgs;
 import org.apache.hadoop.ozone.om.helpers.OpenKeySession;
 import org.apache.hadoop.ozone.om.protocol.OzoneManagerProtocol;
+import org.apache.hadoop.ozone.om.sync.BucketReplicationManager;
 import org.apache.hadoop.ozone.security.acl.IAccessAuthorizer;
 import org.apache.hadoop.ozone.security.acl.OzoneObj;
 import org.apache.hadoop.ozone.security.acl.OzoneObjInfo;
@@ -763,6 +766,37 @@ public class TestOmMetrics {
     return table;
   }
 
+  private static Table<String, OmBucketReplicationInfo> mockBucketReplicationTable(OMMetadataManager spy) {
+    Table<String, OmBucketReplicationInfo> table = spy(spy.getBucketReplicationInfoTable());
+    when(spy.getBucketReplicationInfoTable())
+        .thenReturn(table);
+    return table;
+  }
+
+  private void doBucketReplicationOps(OmBucketReplicationArgs bucketReplicationArgs) {
+    try {
+      writeClient.createBucketReplication(bucketReplicationArgs);
+    } catch (IOException ignored) {
+    }
+
+    try {
+      ozoneManager.getBucketReplication(bucketReplicationArgs);
+    } catch (IOException ignored) {
+    }
+
+    try {
+      ozoneManager.listBucketReplications(
+          bucketReplicationArgs.getVolumeName(), bucketReplicationArgs.getBucketName(),
+          null, null, 1000);
+    } catch (IOException ignored) {
+    }
+
+    try {
+      writeClient.deleteBucketReplication(bucketReplicationArgs);
+    } catch (IOException ignored) {
+    }
+  }
+
   @Test
   public void testAclOperations() throws Exception {
     // get initial values for metrics
@@ -827,6 +861,71 @@ public class TestOmMetrics {
 
     // Test Acl's for key.
     testAclMetricsInternal(objectStore, keyObj, acls);
+  }
+
+  @Test
+  public void testBucketReplicationOps() throws Exception {
+    String volumeName = UUID.randomUUID().toString();
+    String bucketName = UUID.randomUUID().toString();
+    DataTestUtil.createVolumeAndBucket(client, volumeName, bucketName);
+    BucketReplicationManager bucketReplicationManager = (BucketReplicationManager) HddsWhiteboxTestUtils
+        .getInternalState(ozoneManager, "bucketReplicationManager");
+    BucketReplicationManager mockBucketReplicationManager = spy(bucketReplicationManager);
+    OmBucketReplicationArgs bucketReplicationArgs = OmBucketReplicationArgs.newBuilder()
+        .setVolumeName(volumeName)
+        .setBucketName(bucketName)
+        .setTargetServiceId("target-service")
+        .setTargetVolumeName("target-volume")
+        .setTargetBucketName("target-bucket")
+        .build();
+
+    // get initial values for metrics
+    MetricsRecordBuilder omMetrics = getMetrics("OMMetrics");
+    long initialNumCreate = getLongCounter("NumCreateBucketReplication", omMetrics);
+    long initialNumGet = getLongCounter("NumGetBucketReplication", omMetrics);
+    long initialNumLists = getLongCounter("NumBucketReplicationLists", omMetrics);
+    long initialNumDelete = getLongCounter("NumDeleteBucketReplication", omMetrics);
+    long initialNumCreateFails = getLongCounter("NumCreateBucketReplicationFails", omMetrics);
+    long initialNumGetFails = getLongCounter("NumGetBucketReplicationFails", omMetrics);
+    long initialNumListFails = getLongCounter("NumBucketReplicationListFails", omMetrics);
+    long initialNumDeleteFails = getLongCounter("NumDeleteBucketReplicationFails", omMetrics);
+
+    doBucketReplicationOps(bucketReplicationArgs);
+
+    omMetrics = getMetrics("OMMetrics");
+    assertEquals(initialNumCreate + 1, getLongCounter("NumCreateBucketReplication", omMetrics));
+    assertEquals(initialNumGet + 1, getLongCounter("NumGetBucketReplication", omMetrics));
+    assertEquals(initialNumLists + 1, getLongCounter("NumBucketReplicationLists", omMetrics));
+    assertEquals(initialNumDelete + 1, getLongCounter("NumDeleteBucketReplication", omMetrics));
+    assertEquals(initialNumCreateFails, getLongCounter("NumCreateBucketReplicationFails", omMetrics));
+    assertEquals(initialNumGetFails, getLongCounter("NumGetBucketReplicationFails", omMetrics));
+    assertEquals(initialNumListFails, getLongCounter("NumBucketReplicationListFails", omMetrics));
+    // Delete bucket replication fails since the status is not STOPPED or FAILED
+    assertEquals(initialNumDeleteFails + 1, getLongCounter("NumDeleteBucketReplicationFails", omMetrics));
+
+    // inject exceptions to test for failure metrics on the read path
+    doThrow(exception).when(mockBucketReplicationManager).getBucketReplication(any(), any(), any(), any(), any());
+    doThrow(exception).when(mockBucketReplicationManager).listBucketReplications(
+        any(), any(), any(), any(), anyInt());
+    HddsWhiteboxTestUtils.setInternalState(
+        ozoneManager, "bucketReplicationManager", mockBucketReplicationManager);
+
+    // inject exception to test for failure metrics on the write path
+    OMMetadataManager metadataManager = mockWritePathExceptions(TestOmMetrics::mockBucketReplicationTable);
+
+    doBucketReplicationOps(bucketReplicationArgs);
+
+    omMetrics = getMetrics("OMMetrics");
+    assertEquals(initialNumCreateFails + 1, getLongCounter("NumCreateBucketReplicationFails", omMetrics));
+    assertEquals(initialNumGetFails + 1, getLongCounter("NumGetBucketReplicationFails", omMetrics));
+    assertEquals(initialNumListFails + 1, getLongCounter("NumBucketReplicationListFails", omMetrics));
+    assertEquals(initialNumDeleteFails + 2, getLongCounter("NumDeleteBucketReplicationFails", omMetrics));
+
+    // restore state
+    HddsWhiteboxTestUtils.setInternalState(ozoneManager,
+        "bucketReplicationManager", bucketReplicationManager);
+    HddsWhiteboxTestUtils.setInternalState(ozoneManager,
+        "metadataManager", metadataManager);
   }
 
   private void testAclMetricsInternal(ObjectStore objectStore, OzoneObj volObj,

@@ -40,6 +40,8 @@ import org.apache.hadoop.ozone.om.helpers.LeaseKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.ListOpenFilesResult;
 import org.apache.hadoop.ozone.om.helpers.OmBucketArgs;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationArgs;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDeleteKeys;
 import org.apache.hadoop.ozone.om.helpers.OmKeyArgs;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
@@ -1374,4 +1376,54 @@ public interface OzoneManagerProtocol
   default void revokeSTSToken(String originalAccessKeyId) throws IOException  {
     throw new UnsupportedOperationException("OzoneManager does not require this to be implemented");
   }
+
+  /**
+   * Create a bucket replication.
+   *
+   * @param args the args of the bucket replication.
+   * @throws IOException
+   */
+  default void createBucketReplication(OmBucketReplicationArgs args) throws IOException {
+    throw new UnsupportedOperationException("OzoneManager does not require " +
+        "this to be implemented, as write requests use a new approach.");
+  }
+
+  /**
+   * Delete a bucket replication.
+   *
+   * @param args the args of the bucket replication.
+   * @throws IOException
+   */
+  default void deleteBucketReplication(OmBucketReplicationArgs args) throws IOException {
+    throw new UnsupportedOperationException("OzoneManager does not require " +
+        "this to be implemented, as write requests use a new approach.");
+  }
+
+  /**
+   * Get bucket replication.
+   * @param args the args of the bucket replication.
+   * @return the bucket replication info.
+   * @throws IOException
+   */
+  OmBucketReplicationInfo getBucketReplication(OmBucketReplicationArgs args) throws IOException;
+
+  /**
+   * Returns a list of bucket replications for the specific bucket.
+   * @param volumeName
+   *    the name of the volume.
+   * @param bucketName
+   *    the name of the bucket.
+   * @param startKey
+   *    the start bucket replication key of the bucket replications,
+   *    only bucket replications whose name is after this value will be included
+   *    in the result. This key is excluded from the result.
+   *    The startKey will exclude the /{volumeName}/{bucketName}/ prefix.
+   * @param prefix the prefix of the bucket replication key. The format of the prefix should be similar to
+   *               startKey.
+   * @param maxKeys the maximum number of bucket replications to return.
+   * @return a list of bucket replications.
+   * @throws IOException
+   */
+  List<OmBucketReplicationInfo> listBucketReplications(String volumeName, String bucketName,
+      String startKey, String prefix, int maxKeys) throws IOException;
 }

@@ -103,6 +103,7 @@ import org.apache.hadoop.ozone.om.helpers.BucketLayout;
 import org.apache.hadoop.ozone.om.helpers.ListKeysResult;
 import org.apache.hadoop.ozone.om.helpers.ListOpenFilesResult;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBAccessIdInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBTenantState;
 import org.apache.hadoop.ozone.om.helpers.OmDBUserPrincipalInfo;
@@ -181,6 +182,7 @@ public class OmMetadataManagerImpl implements OMMetadataManager,
   private Table<String, String> metaTable;
   private Table<String, OmLifecycleConfiguration> lifecycleConfigurationTable;
   private Table<String, OmLifecycleScanState> lifecycleScanStateTable;
+  private Table<String, OmBucketReplicationInfo> bucketReplicationInfoTable;
 
   // Tables required for multi-tenancy
   private Table<String, OmDBAccessIdInfo> tenantAccessIdTable;
@@ -548,6 +550,9 @@ public class OmMetadataManagerImpl implements OMMetadataManager,
 
     lifecycleConfigurationTable = initializer.get(OMDBDefinition.LIFECYCLE_CONFIGURATION_TABLE_DEF);
     lifecycleScanStateTable = initializer.get(OMDBDefinition.LIFECYCLE_SCAN_STATE_TABLE_DEF);
+
+    // Bucket replication info is a full cache table since the list operation iterates the table cache.
+    bucketReplicationInfoTable = initializer.get(OMDBDefinition.BUCKET_REPLICATION_TABLE_DEF, cacheType);
   }
 
   /**
@@ -1775,6 +1780,87 @@ public class OmMetadataManagerImpl implements OMMetadataManager,
     return lifecycleScanStateTable;
   }
 
+  @Override
+  public Table<String, OmBucketReplicationInfo> getBucketReplicationInfoTable() {
+    return bucketReplicationInfoTable;
+  }
+
+  @Override
+  public List<OmBucketReplicationInfo> listBucketReplications(final String volumeName, final String bucketName,
+      final String startKey, final String prefix, final int maxKeys) throws IOException {
+    if (Strings.isNullOrEmpty(volumeName)) {
+      throw new OMException("Volume name is required.", ResultCodes.VOLUME_NOT_FOUND);
+    }
+
+    if (Strings.isNullOrEmpty(bucketName)) {
+      throw new OMException("Bucket name is required.", ResultCodes.BUCKET_NOT_FOUND);
+    }
+
+    String bucketNameBytes = getBucketKey(volumeName, bucketName);
+    if (getBucketTable().get(bucketNameBytes) == null) {
+      throw new OMException("Bucket " + bucketName + " not found.",
+          ResultCodes.BUCKET_NOT_FOUND);
+    }
+
+    final List<OmBucketReplicationInfo> result = new ArrayList<>();
+
+    String seekKey;
+    boolean skipStartKey = false;
+    if (StringUtils.isNotBlank(startKey)) {
+      seekKey = getOzoneKey(volumeName, bucketName, startKey);
+      skipStartKey = true;
+    } else {
+      seekKey = getOzoneKey(volumeName, bucketName,
+          StringUtils.isNotBlank(prefix) ? prefix : OM_KEY_PREFIX);
+    }
+
+    String seekPrefix;
+    if (StringUtils.isNotBlank(prefix)) {
+      seekPrefix = getOzoneKey(volumeName, bucketName, prefix);
+    } else {
+      seekPrefix = getBucketKeyPrefix(volumeName, bucketName);
+    }
+    int currentCount = 0;
+
+    // Since bucket replication info is a full cache and it's not going to be used during snapshot read,
+    // we can just iterate in-memory table cache.
+    Iterator<Map.Entry<CacheKey<String>, CacheValue<OmBucketReplicationInfo>>> iterator =
+        bucketReplicationInfoTable.cacheIterator();
+    while (currentCount < maxKeys && iterator.hasNext()) {
+      Map.Entry<CacheKey<String>, CacheValue<OmBucketReplicationInfo>> entry =
+          iterator.next();
+
+      String key = entry.getKey().getCacheKey();
+      OmBucketReplicationInfo bucketReplicationInfo = entry.getValue().getCacheValue();
+
+      if (bucketReplicationInfo != null) {
+        if (key.equals(seekKey) && skipStartKey) {
+          continue;
+        }
+        if (key.startsWith(seekPrefix) && key.compareTo(seekKey) >= 0) {
+          result.add(bucketReplicationInfo);
+          currentCount++;
+        }
+      }
+    }
+    return result;
+  }
+
+  @Override
+  public String getBucketReplicationKey(String volumeName, String bucketName, String targetServiceId,
+      String targetVolumeName, String targetBucketName) {
+    return OM_KEY_PREFIX +
+        volumeName +
+        OM_KEY_PREFIX +
+        bucketName +
+        OM_KEY_PREFIX +
+        targetServiceId +
+        OM_KEY_PREFIX +
+        targetVolumeName +
+        OM_KEY_PREFIX +
+        targetBucketName;
+  }
+
   /**
    * @return list all LifecycleConfigurations.
    */
@@ -2028,6 +2114,16 @@ public class OmMetadataManagerImpl implements OMMetadataManager,
     }
 
     return false;
+  }
+
+  @Override
+  public boolean containsBucketReplication(String volume, String bucket) throws IOException {
+    // TODO(BR): We also need to ensure that the bucketReplicationTaskTable should be empty
+    String bucketKeyPrefix = getBucketKeyPrefix(volume, bucket);
+    if (isKeyPresentInTableCache(bucketKeyPrefix, bucketReplicationInfoTable)) {
+      return true;
+    }
+    return isKeyPresentInTable(bucketKeyPrefix, bucketReplicationInfoTable);
   }
 
   // NOTE: Update both getTableBucketPrefix(volume, bucket) & getTableBucketPrefix(tableName, volume, bucket)

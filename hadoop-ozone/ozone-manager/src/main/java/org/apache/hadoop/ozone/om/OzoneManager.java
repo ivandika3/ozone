@@ -288,6 +288,8 @@ import org.apache.hadoop.ozone.om.helpers.ListOpenFilesResult;
 import org.apache.hadoop.ozone.om.helpers.OMNodeDetails;
 import org.apache.hadoop.ozone.om.helpers.OmBucketArgs;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationArgs;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBAccessIdInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBTenantState;
 import org.apache.hadoop.ozone.om.helpers.OmDBUserPrincipalInfo;
@@ -340,6 +342,8 @@ import org.apache.hadoop.ozone.om.service.QuotaRepairTask;
 import org.apache.hadoop.ozone.om.service.RevokedSTSTokenCleanupService;
 import org.apache.hadoop.ozone.om.snapshot.defrag.SnapshotDefragService;
 import org.apache.hadoop.ozone.om.snapshot.trapped.BucketDeletedDataCalculator;
+import org.apache.hadoop.ozone.om.sync.BucketReplicationManager;
+import org.apache.hadoop.ozone.om.sync.BucketReplicationManagerImpl;
 import org.apache.hadoop.ozone.om.upgrade.OMLayoutFeature;
 import org.apache.hadoop.ozone.om.upgrade.OMLayoutVersionManager;
 import org.apache.hadoop.ozone.om.upgrade.OMUpgradeFinalizer;
@@ -582,6 +586,7 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
   // instance creation every single time.
   private UncheckedAutoCloseableSupplier<IOmMetadataReader> rcOmMetadataReader;
   private OmSnapshotManager omSnapshotManager;
+  private BucketReplicationManager bucketReplicationManager;
   private volatile DirectoryDeletingService dirDeletingService;
 
   private final OMServiceManager serviceManager;
@@ -1178,6 +1183,9 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
 
     // Snapshot metrics
     updateActiveSnapshotMetrics();
+
+    bucketReplicationManager = new BucketReplicationManagerImpl(this, serviceManager);
+    ((BucketReplicationManagerImpl) bucketReplicationManager).start();
 
     if (withNewSnapshot) {
       Integer layoutVersionInDB = getLayoutVersionInDB();
@@ -1966,6 +1974,10 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
    */
   public OmSnapshotManager getOmSnapshotManager() {
     return omSnapshotManager;
+  }
+
+  public BucketReplicationManager getBucketReplicationManager() {
+    return bucketReplicationManager;
   }
 
   /**
@@ -3811,6 +3823,71 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
           .build();
     }
     return keyLifecycleService.status();
+  }
+
+  @Override
+  public List<OmBucketReplicationInfo> listBucketReplications(String volumeName, String bucketName,
+      String startKey, String prefix, int maxKeys) throws IOException {
+    metrics.incNumBucketReplicationLists();
+    Map<String, String> auditMap = buildAuditMap(volumeName);
+    auditMap.put(OzoneConsts.BUCKET, bucketName);
+    auditMap.put(OzoneConsts.MAX_KEYS, String.valueOf(maxKeys));
+    auditMap.put(OzoneConsts.KEY_PREFIX, prefix);
+
+    try {
+      ResolvedBucket resolvedBucket = resolveBucketLink(Pair.of(volumeName, bucketName));
+      auditMap = buildAuditMap(resolvedBucket.realVolume());
+      auditMap.put(OzoneConsts.BUCKET, resolvedBucket.realBucket());
+      if (isAclEnabled) {
+        omMetadataReader.checkAcls(ResourceType.BUCKET, StoreType.OZONE,
+            ACLType.LIST, resolvedBucket.realVolume(), resolvedBucket.realBucket(), null);
+      }
+      List<OmBucketReplicationInfo> bucketReplicationInfos = bucketReplicationManager.listBucketReplications(
+          resolvedBucket.realVolume(), resolvedBucket.realBucket(), startKey, prefix, maxKeys);
+
+      AUDIT.logReadSuccess(buildAuditMessageForSuccess(
+          OMAction.LIST_BUCKET_REPLICATIONS, auditMap));
+      return bucketReplicationInfos;
+    } catch (Exception ex) {
+      metrics.incNumBucketReplicationListFails();
+      AUDIT.logReadFailure(buildAuditMessageForFailure(OMAction.LIST_BUCKET_REPLICATIONS,
+          auditMap, ex));
+      throw ex;
+    }
+  }
+
+  @Override
+  public OmBucketReplicationInfo getBucketReplication(OmBucketReplicationArgs args) throws IOException {
+    metrics.incNumGetBucketReplication();
+    boolean auditSuccess = true;
+    String volumeName = args.getVolumeName();
+    String bucketName = args.getBucketName();
+    Map<String, String> auditMap = buildAuditMap(volumeName);
+    auditMap.put(OzoneConsts.BUCKET, bucketName);
+    auditMap.put(OzoneConsts.TARGET_SERVICE_ID, args.getTargetServiceId());
+    auditMap.put(OzoneConsts.TARGET_VOLUME, args.getTargetVolumeName());
+    auditMap.put(OzoneConsts.TARGET_BUCKET, args.getTargetBucketName());
+    try {
+      ResolvedBucket resolvedBucket = resolveBucketLink(Pair.of(volumeName, bucketName));
+      auditMap.put(OzoneConsts.VOLUME, resolvedBucket.realVolume());
+      auditMap.put(OzoneConsts.BUCKET, resolvedBucket.realBucket());
+      if (isAclEnabled) {
+        omMetadataReader.checkAcls(ResourceType.BUCKET, StoreType.OZONE, ACLType.READ,
+            resolvedBucket.realVolume(), resolvedBucket.realBucket(), null);
+      }
+      return bucketReplicationManager.getBucketReplication(resolvedBucket.realVolume(), resolvedBucket.realBucket(),
+          args.getTargetServiceId(), args.getTargetVolumeName(), args.getTargetBucketName());
+    } catch (Exception ex) {
+      metrics.incNumGetBucketReplicationFails();
+      auditSuccess = false;
+      AUDIT.logReadFailure(buildAuditMessageForFailure(OMAction.GET_BUCKET_REPLICATION,
+          auditMap, ex));
+      throw ex;
+    } finally {
+      if (auditSuccess) {
+        AUDIT.logReadSuccess(buildAuditMessageForSuccess(OMAction.GET_BUCKET_REPLICATION, auditMap));
+      }
+    }
   }
 
   private Map<String, String> buildAuditMap(String volume) {

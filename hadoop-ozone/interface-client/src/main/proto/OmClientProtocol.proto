@@ -172,6 +172,10 @@ enum Type {
   GetCallerIdentity = 156;
   SnapshotCount = 157;
   GetBucketDeletedBytes = 158;
+  CreateBucketReplication = 159;
+  DeleteBucketReplication = 160;
+  GetBucketReplication = 161;
+  ListBucketReplications = 162;
 }
 
 enum SafeMode {
@@ -339,6 +343,10 @@ message OMRequest {
   optional GetCallerIdentityRequest         getCallerIdentityRequest       = 158;
   optional SnapshotCountRequest snapshotCountRequest = 159;
   optional GetBucketDeletedBytesRequest     getBucketDeletedBytesRequest   = 160;
+  optional CreateBucketReplicationRequest   createBucketReplicationRequest = 161;
+  optional DeleteBucketReplicationRequest   deleteBucketReplicationRequest = 162;
+  optional GetBucketReplicationRequest      getBucketReplicationRequest    = 163;
+  optional ListBucketReplicationsRequest    listBucketReplicationsRequest  = 164;
 }
 
 message OMResponse {
@@ -490,6 +498,10 @@ message OMResponse {
   optional GetCallerIdentityResponse         getCallerIdentityResponse      = 156;
   optional SnapshotCountResponse snapshotCountResponse = 157;
   optional GetBucketDeletedBytesResponse     getBucketDeletedBytesResponse  = 158;
+  optional CreateBucketReplicationResponse   createBucketReplicationResponse = 159;
+  optional DeleteBucketReplicationResponse   deleteBucketReplicationResponse = 160;
+  optional GetBucketReplicationResponse      getBucketReplicationResponse    = 161;
+  optional ListBucketReplicationsResponse    listBucketReplicationsResponse  = 162;
 }
 
 enum Status {
@@ -630,6 +642,12 @@ enum Status {
     UPDATE_ID_NOT_MATCH = 103;
     REVOKED_TOKEN = 104;
     MALFORMED_POLICY_DOCUMENT = 105;
+
+    BUCKET_REPLICATION_ALREADY_EXISTS = 106;
+    BUCKET_REPLICATION_NOT_FOUND = 107;
+    BUCKET_REPLICATION_STATUS_MISMATCH = 108;
+    SOURCE_BUCKET_EXCEPTION = 109;
+    TARGET_BUCKET_EXCEPTION = 110;
 }
 
 /**
@@ -2867,4 +2885,114 @@ message DeleteBucketTaggingRequest {
 }
 
 message DeleteBucketTaggingResponse {
+}
+
+/////////////////////////////////////////////////
+// Bucket Replication
+/////////////////////////////////////////////////
+
+enum BucketReplicationStatusProto {
+  UNKNOWN_STATUS = 0;
+  STARTING = 1;
+  RUNNING = 2;
+  PAUSING = 3;
+  PAUSED = 4;
+  RESUMING = 5;
+  FAILING = 6;
+  FAILED = 7;
+  STOPPING = 8;
+  STOPPED = 9;
+}
+
+message CreateBucketReplicationRequest {
+  required BucketReplicationArgs bucketReplicationArgs = 1;
+}
+
+message CreateBucketReplicationResponse {
+}
+
+message DeleteBucketReplicationRequest {
+  required BucketReplicationArgs bucketReplicationArgs = 1;
+}
+
+message DeleteBucketReplicationResponse {
+}
+
+message GetBucketReplicationRequest {
+  required BucketReplicationArgs bucketReplicationArgs = 1;
+}
+
+message GetBucketReplicationResponse {
+  optional BucketReplicationInfo bucketReplicationInfo = 1;
+}
+
+message ListBucketReplicationsRequest {
+  required string volumeName = 1;
+  required string bucketName = 2;
+  optional string startKey = 3;
+  optional string prefix = 4;
+  optional int32 count = 5;
+}
+
+message ListBucketReplicationsResponse {
+  repeated BucketReplicationInfo bucketReplicationInfo = 1;
+}
+
+message BucketReplicationArgs {
+  required string volumeName = 1;
+  required string bucketName = 2;
+  required string targetServiceId = 3;
+  required string targetVolumeName = 4;
+  required string targetBucketName = 5;
+  // This will be set when the request is received in pre-Execute. This
+  // value is used in setting creation/modification time depending on the
+  // request type.
+  optional uint64 modificationTime = 6;
+}
+
+message BucketReplicationInfo {
+  required string id = 1;
+  required string volumeName = 2;
+  required string bucketName = 3;
+  required string targetServiceId = 4;
+  required string targetVolumeName = 5;
+  required string targetBucketName = 6;
+  optional uint64 creationTime = 7;
+  optional uint64 modificationTime = 8;
+  optional string owner = 9;
+  optional uint64 objectID = 10;
+  optional uint64 updateID = 11;
+  required BucketReplicationStatusProto bucketReplicationStatus = 12;
+  required hadoop.hdds.BucketReplicationStageProto bucketReplicationStage = 13;
+  optional InitialBatchReplicationInstance initialBatchReplicationInstance = 14;
+  optional IncrementalReplicationInstance incrementalReplicationInstance = 15;
+  optional LiveReplicationInstance liveReplicationInstance = 16;
+}
+
+message InitialBatchReplicationInstance {
+  required string snapshotName = 1;
+  optional uint64 startTime = 2;
+  optional uint64 endTime = 3;
+}
+
+message IncrementalReplicationInstance {
+  required string fromSnapshot = 1;
+  required string toSnapshot = 2;
+  optional uint64 startTime = 3;
+  optional uint64 endTime = 4;
+}
+
+message LiveReplicationInstance {
+  optional uint64 startTime = 1;
+  optional uint64 endTime = 2;
+}
+
+message BucketReplicationTaskStatus {
+  enum TaskStatus {
+    UNKNOWN_STATUS = 0;
+    PENDING = 1;
+    EXECUTING = 2;
+    SUCCEEDED = 3;
+    FAILED = 4;
+  }
 }

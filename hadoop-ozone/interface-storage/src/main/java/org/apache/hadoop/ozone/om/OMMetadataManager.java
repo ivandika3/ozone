@@ -42,6 +42,7 @@ import org.apache.hadoop.ozone.om.helpers.BucketLayout;
 import org.apache.hadoop.ozone.om.helpers.ListKeysResult;
 import org.apache.hadoop.ozone.om.helpers.ListOpenFilesResult;
 import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBAccessIdInfo;
 import org.apache.hadoop.ozone.om.helpers.OmDBTenantState;
 import org.apache.hadoop.ozone.om.helpers.OmDBUserPrincipalInfo;
@@ -522,6 +523,37 @@ public interface OMMetadataManager extends DBStoreHAManager, AutoCloseable {
       String bucketName) throws IOException;
 
   /**
+   * Gets the OM bucket replication info table.
+   * @return bucket replication info table.
+   */
+  Table<String, OmBucketReplicationInfo> getBucketReplicationInfoTable();
+
+  /**
+   * List the bucket replication based on the volume name, bucket name, and prefix.
+   * @param volumeName volume name.
+   * @param bucketName bucket name.
+   * @param startKey the start bucket replication key of the bucket replications,
+   *                 only bucket replications whose name is after this value will be included
+   *                 in the result. This key is excluded from the result.
+   *                 The startKey will exclude the /{volumeName}/{bucketName}/ prefix.
+   * @param prefix the prefix of the bucket replication key. The format of the prefix should be similar to
+   *               startKey.
+   * @param maxKeys the maximum number of bucket replications to return.
+   * @return a list of bucket replications.
+   * @throws IOException
+   */
+  List<OmBucketReplicationInfo> listBucketReplications(String volumeName, String bucketName,
+      String startKey, String prefix, int maxKeys) throws IOException;
+
+  /**
+   * Given the source bucket and target information, return the corresponding DB path key for bucket
+   * replication info table.
+   * @return DB key for bucketReplicationInfoTable
+   */
+  String getBucketReplicationKey(String volumeName, String bucketName, String targetOMServiceId,
+      String targetVolumeName, String targetBucketName);
+
+  /**
    * Gets the OM Meta table.
    * @return meta table reference.
    */
@@ -739,6 +771,16 @@ public interface OMMetadataManager extends DBStoreHAManager, AutoCloseable {
    */
   boolean containsIncompleteMPUs(String volume, String bucket)
       throws IOException;
+
+  /**
+   * Given a volume/bucket, check whether it has any associated bucket replications.
+   *
+   * @param volume - Volume name
+   * @param bucket - Bucket name
+   * @return true if the bucket has any associated bucket replications.
+   * @throws IOException
+   */
+  boolean containsBucketReplication(String volume, String bucket) throws IOException;
 
   TablePrefixInfo getTableBucketPrefix(String volume, String bucket) throws IOException;
 

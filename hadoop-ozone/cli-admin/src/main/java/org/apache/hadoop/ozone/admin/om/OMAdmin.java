@@ -31,6 +31,7 @@ import org.apache.hadoop.ozone.OmUtils;
 import org.apache.hadoop.ozone.admin.OzoneAdmin;
 import org.apache.hadoop.ozone.admin.om.lease.LeaseSubCommand;
 import org.apache.hadoop.ozone.admin.om.snapshot.SnapshotSubCommand;
+import org.apache.hadoop.ozone.admin.om.sync.BucketReplicationAdmin;
 import org.apache.hadoop.ozone.client.OzoneClientException;
 import org.apache.hadoop.ozone.om.protocolPB.Hadoop3OmTransportFactory;
 import org.apache.hadoop.ozone.om.protocolPB.OmTransport;
@@ -63,7 +64,8 @@ import picocli.CommandLine;
         FetchKeySubCommand.class,
         LeaseSubCommand.class,
         SnapshotSubCommand.class,
-        LifecycleSubCommand.class
+        LifecycleSubCommand.class,
+        BucketReplicationAdmin.class
     })
 @MetaInfServices(AdminSubcommand.class)
 public class OMAdmin implements AdminSubcommand {
