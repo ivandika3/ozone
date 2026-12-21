@@ -277,6 +277,8 @@ public class OMMetrics implements OmMetadataReaderMetrics {
   private @Metric MutableCounterLong numBucketReplicationListFails;
   private @Metric MutableCounterLong numBucketReplicationTaskUpdate;
   private @Metric MutableCounterLong numBucketReplicationTaskUpdateFails;
+  private @Metric MutableCounterLong numSetBucketReplicationStatus;
+  private @Metric MutableCounterLong numSetBucketReplicationStatusFails;
 
   private final DBCheckpointMetrics dbCheckpointMetrics;
   private OMSnapshotDirectoryMetrics snapshotDirectoryMetrics;
@@ -1779,6 +1781,22 @@ public class OMMetrics implements OmMetadataReaderMetrics {
 
   public long getNumBucketReplicationTaskUpdateFails() {
     return numBucketReplicationTaskUpdateFails.value();
+  }
+
+  public void incNumSetBucketReplicationStatus() {
+    numSetBucketReplicationStatus.incr();
+  }
+
+  public long getNumSetBucketReplicationStatus() {
+    return numSetBucketReplicationStatus.value();
+  }
+
+  public void incNumSetBucketReplicationStatusFails() {
+    numSetBucketReplicationStatusFails.incr();
+  }
+
+  public long getNumSetBucketReplicationStatusFails() {
+    return numSetBucketReplicationStatusFails.value();
   }
 
   public void unRegister() {

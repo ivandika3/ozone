@@ -345,6 +345,7 @@ public final class OmUtils {
     case CreateBucketReplication:
     case DeleteBucketReplication:
     case BucketReplicationTaskUpdate:
+    case SetBucketReplicationStatus:
       return false;
     case UnknownCommand:
       return false;
@@ -497,6 +498,7 @@ public final class OmUtils {
     case CreateBucketReplication:
     case DeleteBucketReplication:
     case BucketReplicationTaskUpdate:
+    case SetBucketReplicationStatus:
     case UnknownCommand:
       return false;
     case EchoRPC:

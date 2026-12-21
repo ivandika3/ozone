@@ -265,6 +265,7 @@ import org.apache.hadoop.ozone.audit.AuditMessage;
 import org.apache.hadoop.ozone.audit.Auditor;
 import org.apache.hadoop.ozone.audit.OMAction;
 import org.apache.hadoop.ozone.audit.OMSystemAction;
+import org.apache.hadoop.ozone.client.OzoneClientProvider;
 import org.apache.hadoop.ozone.common.Storage.StorageState;
 import org.apache.hadoop.ozone.conf.OMJobworkerConfiguration;
 import org.apache.hadoop.ozone.ha.ConfUtils;
@@ -586,7 +587,8 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
   // instance creation every single time.
   private UncheckedAutoCloseableSupplier<IOmMetadataReader> rcOmMetadataReader;
   private OmSnapshotManager omSnapshotManager;
-  private BucketReplicationManager bucketReplicationManager;
+  private final BucketReplicationManager bucketReplicationManager;
+  private final OzoneClientProvider ozoneClientProvider;
   private volatile DirectoryDeletingService dirDeletingService;
 
   private final OMServiceManager serviceManager;
@@ -817,6 +819,8 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
     serviceManager = new OMServiceManager();
     jobworkerLeaderTracker = new OMJobworkerLeaderTracker(this);
     serviceManager.register(jobworkerLeaderTracker);
+    bucketReplicationManager = new BucketReplicationManagerImpl(this, serviceManager);
+    ozoneClientProvider = new OzoneClientProvider(conf);
 
     instantiateServices(false);
 
@@ -1183,9 +1187,6 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
 
     // Snapshot metrics
     updateActiveSnapshotMetrics();
-
-    bucketReplicationManager = new BucketReplicationManagerImpl(this, serviceManager);
-    ((BucketReplicationManagerImpl) bucketReplicationManager).start();
 
     if (withNewSnapshot) {
       Integer layoutVersionInDB = getLayoutVersionInDB();
@@ -1980,6 +1981,10 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
     return bucketReplicationManager;
   }
 
+  public OzoneClientProvider getOzoneClientProvider() {
+    return ozoneClientProvider;
+  }
+
   /**
    * Compute deleted bytes split for a bucket.
    *
@@ -2164,6 +2169,7 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
       isOmGrpcServerRunning = true;
     }
     startJobworkerService();
+    ((BucketReplicationManagerImpl) bucketReplicationManager).start();
     registerMXBean();
 
     setStartTime();
@@ -2252,6 +2258,7 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
       isOmGrpcServerRunning = true;
     }
     startJobworkerService();
+    ((BucketReplicationManagerImpl) bucketReplicationManager).start();
     setStartTime();
     omState = State.RUNNING;
     auditMap.put("NewOmState", omState.name());
@@ -2710,6 +2717,7 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
         omRatisSnapshotProvider.close();
       }
       serviceManager.stop();
+      ozoneClientProvider.stop();
       DeletingServiceMetrics.unregister();
       OMPerformanceMetrics.unregister();
       RatisDropwizardExports.clear(ratisMetricsMap, ratisReporterList);

@@ -177,6 +177,7 @@ enum Type {
   GetBucketReplication = 161;
   ListBucketReplications = 162;
   BucketReplicationTaskUpdate = 163;
+  SetBucketReplicationStatus = 164;
 }
 
 enum SafeMode {
@@ -349,6 +350,7 @@ message OMRequest {
   optional GetBucketReplicationRequest      getBucketReplicationRequest    = 163;
   optional ListBucketReplicationsRequest    listBucketReplicationsRequest  = 164;
   optional BucketReplicationTaskUpdateRequest bucketReplicationTaskUpdateRequest = 165;
+  optional SetBucketReplicationStatusRequest setBucketReplicationStatusRequest = 166;
 }
 
 message OMResponse {
@@ -505,6 +507,7 @@ message OMResponse {
   optional GetBucketReplicationResponse      getBucketReplicationResponse    = 161;
   optional ListBucketReplicationsResponse    listBucketReplicationsResponse  = 162;
   optional BucketReplicationTaskUpdateResponse bucketReplicationTaskUpdateResponse = 163;
+  optional SetBucketReplicationStatusResponse setBucketReplicationStatusResponse = 164;
 }
 
 enum Status {
@@ -654,6 +657,8 @@ enum Status {
     PARTIAL_TASK_UPDATE = 111;
     REPLICATION_TASK_UPDATE_FAILS = 112;
     BUCKET_REPLICATION_STAGE_MISMATCH = 113;
+    OZONE_CLIENT_CREATION_ERROR = 114;
+    BUCKET_REPLICATION_STATE_MISMATCH = 115;
 }
 
 /**
@@ -2951,6 +2956,19 @@ message BucketReplicationTaskUpdateRequest {
 message BucketReplicationTaskUpdateResponse {
   repeated int64 errorTaskIds = 1;
   optional bool status = 2;
+}
+
+message SetBucketReplicationStatusRequest {
+  required BucketReplicationArgs bucketReplicationArgs = 1;
+  required BucketReplicationStatusProto expectedReplicationStatus = 2;
+  required BucketReplicationStatusProto newReplicationStatus = 3;
+  // This will be set when the request is received in pre-Execute. This
+  // value is used in setting creation/modification time depending on the
+  // request type.
+  optional uint64 modificationTime = 4;
+}
+
+message SetBucketReplicationStatusResponse {
 }
 
 message BucketReplicationArgs {

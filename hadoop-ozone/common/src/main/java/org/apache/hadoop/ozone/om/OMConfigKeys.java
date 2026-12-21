@@ -797,6 +797,14 @@ public final class OMConfigKeys {
       "ozone.om.ratis.events.max.limit";
   public static final int OZONE_OM_RATIS_EVENTS_MAX_LIMIT_DEFAULT = 100;
 
+  public static final String OZONE_OM_BUCKET_REPLICATION_SERVICE_INTERVAL =
+      "ozone.om.bucket.replication.service.interval";
+  public static final String OZONE_OM_BUCKET_REPLICATION_SERVICE_INTERVAL_DEFAULT = "1m";
+
+  public static final String OZONE_OM_BUCKET_REPLICATION_SERVICE_TIMEOUT =
+      "ozone.om.bucket.replication.service.timeout";
+  public static final String OZONE_OM_BUCKET_REPLICATION_SERVICE_TIMEOUT_DEFAULT = "300s";
+
   /**
    * Never constructed.
    */

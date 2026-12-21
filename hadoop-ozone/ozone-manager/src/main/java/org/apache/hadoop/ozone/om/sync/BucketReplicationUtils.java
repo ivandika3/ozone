@@ -1,0 +1,144 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements. See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.hadoop.ozone.om.sync;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import org.apache.hadoop.ozone.OzoneAcl;
+import org.apache.hadoop.ozone.om.OzoneManager;
+import org.apache.hadoop.ozone.om.exceptions.OMException;
+import org.apache.hadoop.ozone.om.exceptions.OMException.ResultCodes;
+import org.apache.hadoop.ozone.om.helpers.BucketReplicationStage;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationArgs;
+import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
+import org.apache.hadoop.ozone.om.ratis.utils.OzoneManagerRatisUtils;
+import org.apache.hadoop.ozone.om.request.OMClientRequest;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketReplicationTaskStatus.TaskStatus;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketReplicationTaskUpdateRequest;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMRequest;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMResponse;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ReplicationTaskUpdateArgs;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ReplicationTaskUpdateArgs.TaskUpdateEntry;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ReplicationTaskUpdateArgs.TaskUpdateType;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.Type;
+import org.apache.hadoop.ozone.security.acl.IAccessAuthorizer.ACLType;
+import org.apache.ratis.protocol.ClientId;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Utility methods for bucket replication.
+ */
+public final class BucketReplicationUtils {
+
+  private static final Logger LOG = LoggerFactory.getLogger(BucketReplicationUtils.class);
+
+  private BucketReplicationUtils() {
+  }
+
+  public static boolean containsWritableAcl(OzoneAcl ozoneAcl) {
+    List<ACLType> aclTypes = ozoneAcl.getAclList();
+    for (ACLType aclType : aclTypes) {
+      if (aclType.equals(ACLType.WRITE) || aclType.equals(ACLType.WRITE_ACL) ||
+          aclType.equals(ACLType.CREATE) || aclType.equals(ACLType.DELETE) ||
+          aclType.equals(ACLType.ALL)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @SuppressWarnings("checkstyle:ParameterNumber")
+  public static void sendTaskUpdateRequest(
+      OzoneManager ozoneManager,
+      ClientId clientId,
+      long callId,
+      OmBucketReplicationArgs bucketReplicationArgs,
+      OmBucketReplicationInfo omBucketReplicationInfo,
+      TaskUpdateType taskUpdateType,
+      List<TaskUpdateEntry> taskUpdateEntries,
+      ResultCodes failResultCodes) throws Exception {
+    ReplicationTaskUpdateArgs.Builder taskUpdateArgs = ReplicationTaskUpdateArgs.newBuilder()
+        .setBucketReplicationArgs(bucketReplicationArgs.toProtobuf())
+        .setBucketReplicationId(omBucketReplicationInfo.getId())
+        .setReplicationStage(omBucketReplicationInfo.getBucketReplicationStage().toProto())
+        .setTaskUpdateType(taskUpdateType)
+        .addAllTaskUpdateEntries(taskUpdateEntries);
+
+    BucketReplicationTaskUpdateRequest request =
+        BucketReplicationTaskUpdateRequest.newBuilder()
+            .setTaskUpdateArgs(taskUpdateArgs)
+            .build();
+
+    OMRequest omRequest = OMRequest.newBuilder()
+        .setCmdType(Type.BucketReplicationTaskUpdate)
+        .setBucketReplicationTaskUpdateRequest(request)
+        .setClientId(clientId.toString())
+        .build();
+
+    // perform preExecute as ratis submit do not perform preExecute
+    OMClientRequest omClientRequest = OzoneManagerRatisUtils.createClientRequest(omRequest, ozoneManager);
+    omRequest = omClientRequest.preExecute(ozoneManager);
+
+    OMResponse omResponse = OzoneManagerRatisUtils.submitRequest(ozoneManager, omRequest, clientId, callId);
+    if (omResponse == null) {
+      throw new OMException("No response for command update request with type " + taskUpdateType +
+          " for bucket replication args " + bucketReplicationArgs, failResultCodes);
+    }
+
+    if (omResponse.getSuccess()) {
+      LOG.debug("Successfully submit command update request with type {} for bucket replication args {}",
+          taskUpdateType, bucketReplicationArgs);
+    } else {
+      throw new OMException("Failed command update request with type " + taskUpdateType +
+          " for bucket replication args " + bucketReplicationArgs, failResultCodes);
+    }
+  }
+
+  public static boolean hasOutstandingTasks(BucketReplicationManager bucketReplicationManager,
+      String bucketReplicationId, BucketReplicationStage bucketReplicationStage, Set<TaskStatus> statuses)
+      throws IOException {
+    Objects.requireNonNull(bucketReplicationManager);
+    Objects.requireNonNull(bucketReplicationId);
+    Objects.requireNonNull(statuses);
+
+    for (TaskStatus status : statuses) {
+      int taskCount = 0;
+      switch (bucketReplicationStage) {
+      case BATCH_REPLICATION:
+        taskCount = bucketReplicationManager.listBatchReplicationTasks(
+            bucketReplicationId, status.name(), 1).size();
+        break;
+      case INCREMENTAL_REPLICATION:
+        taskCount = bucketReplicationManager.listIncrementalReplicationTasks(
+            bucketReplicationId, status.name(), 1).size();
+        break;
+      case LIVE_REPLICATION:
+      default:
+        LOG.warn("The bucket replication stage {} has not been supported, return false", bucketReplicationStage);
+        return false;
+      }
+      if (taskCount != 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+}

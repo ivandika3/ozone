@@ -19,6 +19,7 @@ package org.apache.hadoop.ozone.om.sync;
 
 import java.io.IOException;
 import java.util.List;
+import org.apache.hadoop.hdds.utils.BackgroundService;
 import org.apache.hadoop.ozone.om.helpers.OmBatchReplicationTask;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationArgs;
 import org.apache.hadoop.ozone.om.helpers.OmBucketReplicationInfo;
@@ -96,5 +97,11 @@ public interface BucketReplicationManager {
    */
   List<OmIncrementalReplicationTask> listIncrementalReplicationTasks(String bucketReplicationId,
       String commandStatus, int count) throws IOException;
+
+  /**
+   * Get bucket replication service.
+   * @return bucket replication service.
+   */
+  BackgroundService getBucketReplicationService();
 
 }

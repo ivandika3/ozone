@@ -5383,6 +5383,25 @@
     </description>
   </property>
   <property>
+    <name>ozone.om.bucket.replication.service.interval</name>
+    <value>1m</value>
+    <tag>OZONE, OM</tag>
+    <description>
+      How often the OM bucket replication service scans the bucket replication table and handles the
+      bucket replication status transitions. The service only runs on the OM leader when the jobworker
+      service is enabled. Unit could be defined with postfix (ns,ms,s,m,h,d).
+    </description>
+  </property>
+  <property>
+    <name>ozone.om.bucket.replication.service.timeout</name>
+    <value>300s</value>
+    <tag>OZONE, OM</tag>
+    <description>
+      A timeout value for a single run of the OM bucket replication service.
+      Unit could be defined with postfix (ns,ms,s,m,h,d).
+    </description>
+  </property>
+  <property>
     <name>ozone.scm.ratis.events.max.limit</name>
     <value>100</value>
     <tag>OZONE, RATIS, SCM</tag>

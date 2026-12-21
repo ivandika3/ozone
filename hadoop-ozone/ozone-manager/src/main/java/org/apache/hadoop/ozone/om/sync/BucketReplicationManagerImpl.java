@@ -17,12 +17,18 @@
 
 package org.apache.hadoop.ozone.om.sync;
 
+import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_BUCKET_REPLICATION_SERVICE_INTERVAL;
+import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_BUCKET_REPLICATION_SERVICE_INTERVAL_DEFAULT;
+import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_BUCKET_REPLICATION_SERVICE_TIMEOUT;
+import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_BUCKET_REPLICATION_SERVICE_TIMEOUT_DEFAULT;
 import static org.apache.hadoop.ozone.om.lock.OzoneManagerLock.LeveledResource.BUCKET_REPLICATION_LOCK;
 
 import com.google.common.base.Strings;
 import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import org.apache.hadoop.hdds.conf.OzoneConfiguration;
 import org.apache.hadoop.ozone.om.OMMetadataManager;
 import org.apache.hadoop.ozone.om.OzoneManager;
 import org.apache.hadoop.ozone.om.exceptions.OMException;
@@ -42,21 +48,48 @@ public class BucketReplicationManagerImpl implements BucketReplicationManager, O
   private static final Logger LOG =
       LoggerFactory.getLogger(BucketReplicationManagerImpl.class);
 
-  private final OMMetadataManager metadataManager;
+  private BucketReplicationService bucketReplicationService;
+  private final OzoneManager ozoneManager;
 
+  /**
+   * The instance is created once per OM and registered to the {@link OMServiceManager}. The OM metadata manager is
+   * looked up from the OM on every use since it is replaced when a Ratis snapshot is installed.
+   */
   public BucketReplicationManagerImpl(OzoneManager ozoneManager, OMServiceManager serviceManager) {
     serviceManager.register(this);
-    this.metadataManager = ozoneManager.getMetadataManager();
+    this.ozoneManager = ozoneManager;
+  }
+
+  private OMMetadataManager getMetadataManager() {
+    return ozoneManager.getMetadataManager();
   }
 
   @Override
-  public void start() {
-    // TODO(BR): Add when introducing BucketReplicationService
+  public synchronized void start() {
+    if (bucketReplicationService == null && ozoneManager.getOMJobworkerCommandManager() != null) {
+      LOG.info("Starting bucket replication service");
+      OzoneConfiguration configuration = ozoneManager.getConfiguration();
+      long serviceInterval = configuration.getTimeDuration(
+          OZONE_OM_BUCKET_REPLICATION_SERVICE_INTERVAL,
+          OZONE_OM_BUCKET_REPLICATION_SERVICE_INTERVAL_DEFAULT,
+          TimeUnit.MILLISECONDS);
+      long serviceTimeout = configuration.getTimeDuration(
+          OZONE_OM_BUCKET_REPLICATION_SERVICE_TIMEOUT,
+          OZONE_OM_BUCKET_REPLICATION_SERVICE_TIMEOUT_DEFAULT,
+          TimeUnit.MILLISECONDS);
+      bucketReplicationService = new BucketReplicationService(
+          serviceInterval, TimeUnit.MILLISECONDS, serviceTimeout, ozoneManager, this);
+      bucketReplicationService.start();
+    }
   }
 
   @Override
-  public void stop() {
-    // TODO(BR): Add when introducing BucketReplicationService
+  public synchronized void stop() {
+    if (bucketReplicationService != null) {
+      LOG.info("Stopping bucket replication service");
+      bucketReplicationService.shutdown();
+      bucketReplicationService = null;
+    }
   }
 
   /////////////////////////////////////////////////
@@ -73,7 +106,7 @@ public class BucketReplicationManagerImpl implements BucketReplicationManager, O
     if (Strings.isNullOrEmpty(bucketName)) {
       throw new OMException("Bucket name is required.", ResultCodes.BUCKET_NOT_FOUND);
     }
-    return metadataManager.listBucketReplications(volumeName, bucketName, prevKey, prefix, maxKeys);
+    return getMetadataManager().listBucketReplications(volumeName, bucketName, prevKey, prefix, maxKeys);
   }
 
   @Override
@@ -84,6 +117,7 @@ public class BucketReplicationManagerImpl implements BucketReplicationManager, O
     Objects.requireNonNull(targetOmServiceId);
     Objects.requireNonNull(targetVolumeName);
     Objects.requireNonNull(targetBucketName);
+    OMMetadataManager metadataManager = getMetadataManager();
     metadataManager.getLock().acquireReadLock(BUCKET_REPLICATION_LOCK,
         volumeName, bucketName, targetOmServiceId, targetVolumeName, targetBucketName);
     try {
@@ -112,13 +146,18 @@ public class BucketReplicationManagerImpl implements BucketReplicationManager, O
   @Override
   public List<OmBatchReplicationTask> listBatchReplicationTasks(String bucketReplicationId,
       String commandStatus, int count) throws IOException {
-    return metadataManager.listBatchReplicationTasks(bucketReplicationId, commandStatus, count);
+    return getMetadataManager().listBatchReplicationTasks(bucketReplicationId, commandStatus, count);
   }
 
   @Override
   public List<OmIncrementalReplicationTask> listIncrementalReplicationTasks(String bucketReplicationId,
       String commandStatus, int count) throws IOException {
-    return metadataManager.listIncrementalReplicationTasks(bucketReplicationId, commandStatus, count);
+    return getMetadataManager().listIncrementalReplicationTasks(bucketReplicationId, commandStatus, count);
+  }
+
+  @Override
+  public synchronized BucketReplicationService getBucketReplicationService() {
+    return bucketReplicationService;
   }
 
   /////////////////////////////////////////////////
