@@ -159,6 +159,33 @@ public class TestBucketReplicationUtils {
     }
   }
 
+  @ParameterizedTest
+  @MethodSource("replicationStage")
+  void testIsReplicationStageFinished(BucketReplicationStage bucketReplicationStage) throws Exception {
+    String bucketReplicationId = UUID.randomUUID().toString();
+    final int numOfTasks = 3;
+
+    assertTrue(BucketReplicationUtils.isReplicationStageFinished(bucketReplicationManager,
+        bucketReplicationStage, bucketReplicationId));
+
+    addReplicationTaskToDB(bucketReplicationId, bucketReplicationStage, TaskStatus.PENDING.name(), numOfTasks);
+    assertFalse(BucketReplicationUtils.isReplicationStageFinished(bucketReplicationManager,
+        bucketReplicationStage, bucketReplicationId));
+
+    addReplicationTaskToDB(bucketReplicationId, bucketReplicationStage, TaskStatus.EXECUTING.name(), numOfTasks);
+    assertFalse(BucketReplicationUtils.isReplicationStageFinished(bucketReplicationManager,
+        bucketReplicationStage, bucketReplicationId));
+
+    addReplicationTaskToDB(bucketReplicationId, bucketReplicationStage, TaskStatus.FAILED.name(), numOfTasks);
+    assertFalse(BucketReplicationUtils.isReplicationStageFinished(bucketReplicationManager,
+        bucketReplicationStage, bucketReplicationId));
+
+    clearReplicationTaskTable(bucketReplicationStage);
+
+    assertTrue(BucketReplicationUtils.isReplicationStageFinished(bucketReplicationManager,
+        bucketReplicationStage, bucketReplicationId));
+  }
+
   private void addReplicationTaskToDB(String bucketReplicationId, BucketReplicationStage bucketReplicationStage,
       String taskStatus, int numOfTasks) throws Exception {
     switch (bucketReplicationStage) {

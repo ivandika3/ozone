@@ -90,12 +90,12 @@ public class OmIncrementalReplicationInstance {
       return this;
     }
 
-    public Builder setStartTime(long startTime) {
+    public Builder setStartTime(Long startTime) {
       this.startTime = startTime;
       return this;
     }
 
-    public Builder setEndTime(long endTime) {
+    public Builder setEndTime(Long endTime) {
       this.endTime = endTime;
       return this;
     }

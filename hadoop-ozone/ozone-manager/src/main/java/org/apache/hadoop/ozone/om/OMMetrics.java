@@ -30,6 +30,7 @@ import org.apache.hadoop.metrics2.lib.DefaultMetricsSystem;
 import org.apache.hadoop.metrics2.lib.MutableCounterLong;
 import org.apache.hadoop.metrics2.lib.MutableGaugeInt;
 import org.apache.hadoop.metrics2.lib.MutableGaugeLong;
+import org.apache.hadoop.ozone.om.helpers.BucketReplicationStage;
 import org.apache.hadoop.ozone.om.snapshot.OMSnapshotDirectoryMetrics;
 import org.apache.hadoop.util.Time;
 
@@ -279,6 +280,14 @@ public class OMMetrics implements OmMetadataReaderMetrics {
   private @Metric MutableCounterLong numBucketReplicationTaskUpdateFails;
   private @Metric MutableCounterLong numSetBucketReplicationStatus;
   private @Metric MutableCounterLong numSetBucketReplicationStatusFails;
+  private @Metric MutableCounterLong numSetBucketReplicationStage;
+  private @Metric MutableCounterLong numSetBucketReplicationStageFails;
+  private @Metric MutableCounterLong numSetBatchReplicationInstance;
+  private @Metric MutableCounterLong numSetBatchReplicationInstanceFails;
+  private @Metric MutableCounterLong numSetIncrementalReplicationInstance;
+  private @Metric MutableCounterLong numSetIncrementalReplicationInstanceFails;
+  private @Metric MutableCounterLong numSetLiveReplicationInstance;
+  private @Metric MutableCounterLong numSetLiveReplicationInstanceFails;
 
   private final DBCheckpointMetrics dbCheckpointMetrics;
   private OMSnapshotDirectoryMetrics snapshotDirectoryMetrics;
@@ -1797,6 +1806,65 @@ public class OMMetrics implements OmMetadataReaderMetrics {
 
   public long getNumSetBucketReplicationStatusFails() {
     return numSetBucketReplicationStatusFails.value();
+  }
+
+  public void incNumSetBucketReplicationStage() {
+    numSetBucketReplicationStage.incr();
+  }
+
+  public long getNumSetBucketReplicationStage() {
+    return numSetBucketReplicationStage.value();
+  }
+
+  public void incNumSetBucketReplicationStageFails() {
+    numSetBucketReplicationStageFails.incr();
+  }
+
+  public long getNumSetBucketReplicationStageFails() {
+    return numSetBucketReplicationStageFails.value();
+  }
+
+  public void incNumSetReplicationInstance(BucketReplicationStage bucketReplicationStage) {
+    switch (bucketReplicationStage) {
+    case BATCH_REPLICATION:
+      numSetBatchReplicationInstance.incr();
+      break;
+    case INCREMENTAL_REPLICATION:
+      numSetIncrementalReplicationInstance.incr();
+      break;
+    case LIVE_REPLICATION:
+      numSetLiveReplicationInstance.incr();
+      break;
+    default:
+    }
+  }
+
+  public void incNumSetReplicationInstanceFails(BucketReplicationStage bucketReplicationStage) {
+    switch (bucketReplicationStage) {
+    case BATCH_REPLICATION:
+      numSetBatchReplicationInstanceFails.incr();
+      break;
+    case INCREMENTAL_REPLICATION:
+      numSetIncrementalReplicationInstanceFails.incr();
+      break;
+    case LIVE_REPLICATION:
+      numSetLiveReplicationInstanceFails.incr();
+      break;
+    default:
+    }
+  }
+
+  public long getNumSetReplicationInstance(BucketReplicationStage bucketReplicationStage) {
+    switch (bucketReplicationStage) {
+    case BATCH_REPLICATION:
+      return numSetBatchReplicationInstance.value();
+    case INCREMENTAL_REPLICATION:
+      return numSetIncrementalReplicationInstance.value();
+    case LIVE_REPLICATION:
+      return numSetLiveReplicationInstance.value();
+    default:
+      return 0;
+    }
   }
 
   public void unRegister() {

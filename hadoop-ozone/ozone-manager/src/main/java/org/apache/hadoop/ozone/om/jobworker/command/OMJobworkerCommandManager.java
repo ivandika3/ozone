@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.ozone.om.jobworker.command;
 
+import com.google.common.annotations.VisibleForTesting;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -166,8 +167,9 @@ public class OMJobworkerCommandManager implements java.io.Closeable {
    * @param jobworkerDetails details of the JobWorker reporting the status
    * @param cmdStatus the command status update
    */
-  protected void processStatusUpdate(JobworkerDetails jobworkerDetails,
-                                     CommandStatus cmdStatus) {
+  @VisibleForTesting
+  public void processStatusUpdate(JobworkerDetails jobworkerDetails,
+                                  CommandStatus cmdStatus) {
     long cmdId = cmdStatus.getCmdId();
     OMJobworkerCommandProto.Type type = cmdStatus.getType();
     JobworkerCommandListener listener = listeners.get(type);

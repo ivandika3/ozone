@@ -184,6 +184,26 @@ public class JobworkerNodeStateManager implements Closeable {
   }
 
   /**
+   * Returns all JobWorkerInfos matching the passed node status.
+   * A null operational state or health state in the node status acts like a wild card for that state.
+   * @param nodeStatus node status to filter the jobworkers
+   * @return List of JobWorkerInfo objects matching the passed node status
+   */
+  public List<JobworkerInfo> filterNodes(JobworkerNodeStatus nodeStatus) {
+    NodeOperationalState operationalState = nodeStatus.getOperationalState();
+    NodeState healthState = nodeStatus.getHealthState();
+    lock.readLock().lock();
+    try {
+      return nodeMap.values().stream()
+          .filter(info -> operationalState == null || operationalState == info.getNodeStatus().getOperationalState())
+          .filter(info -> healthState == null || healthState == info.getNodeStatus().getHealthState())
+          .collect(toList());
+    } finally {
+      lock.readLock().unlock();
+    }
+  }
+
+  /**
    * Returns the count of nodes with the specified health state.
    * @param state NodeState (HEALTHY, STALE)
    * @return number of nodes in that state

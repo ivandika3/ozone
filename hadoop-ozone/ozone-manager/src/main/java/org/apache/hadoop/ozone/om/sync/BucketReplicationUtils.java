@@ -17,11 +17,15 @@
 
 package org.apache.hadoop.ozone.om.sync;
 
+import com.google.common.base.Preconditions;
 import com.google.protobuf.ServiceException;
 import java.io.IOException;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import org.apache.hadoop.ozone.OzoneAcl;
 import org.apache.hadoop.ozone.om.OzoneManager;
 import org.apache.hadoop.ozone.om.exceptions.OMException;
@@ -40,11 +44,13 @@ import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMRespo
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ReplicationTaskUpdateArgs;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ReplicationTaskUpdateArgs.TaskUpdateEntry;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.ReplicationTaskUpdateArgs.TaskUpdateType;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.SetBucketReplicationStageRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.SetBucketReplicationStatusRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.Type;
 import org.apache.hadoop.ozone.security.acl.IAccessAuthorizer.ACLType;
 import org.apache.hadoop.util.Time;
 import org.apache.ratis.protocol.ClientId;
+import org.apache.ratis.util.function.CheckedSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -114,6 +120,90 @@ public final class BucketReplicationUtils {
     } else {
       throw new OMException("Failed command update request with type " + taskUpdateType +
           " for bucket replication args " + bucketReplicationArgs, failResultCodes);
+    }
+  }
+
+  public static boolean isReplicationStageFinished(BucketReplicationManager bucketReplicationManager,
+      BucketReplicationStage bucketReplicationStage, String bucketReplicationId) throws IOException {
+    // If there are no more outstanding tasks, we can conclude that the replication stage
+    // is finished, and we can continue to the next replication stage.
+    // TODO(BR): We need to update this when we introduce new status (e.g SENDING, etc)
+    return !hasOutstandingTasks(bucketReplicationManager, bucketReplicationId, bucketReplicationStage,
+        EnumSet.of(TaskStatus.PENDING, TaskStatus.EXECUTING, TaskStatus.FAILED));
+  }
+
+  /**
+   * Run the preExecute of the request (Ratis submit does not run preExecute) and submit it to the
+   * OM Ratis server.
+   */
+  public static OMResponse submitRequest(OzoneManager ozoneManager, OMRequest omRequest, ClientId clientId,
+      long callId) throws IOException, ServiceException {
+    OMClientRequest omClientRequest = OzoneManagerRatisUtils.createClientRequest(omRequest, ozoneManager);
+    OMRequest preExecutedRequest = omClientRequest.preExecute(ozoneManager);
+    return OzoneManagerRatisUtils.submitRequest(ozoneManager, preExecutedRequest, clientId, callId);
+  }
+
+  public static void updateReplicationStage(
+      OzoneManager ozoneManager,
+      ClientId clientId,
+      long callId,
+      OmBucketReplicationArgs bucketReplicationArgs,
+      BucketReplicationStage currentStage, BucketReplicationStage nextStage,
+      ResultCodes failResultCodes) throws Exception {
+    SetBucketReplicationStageRequest request =
+        SetBucketReplicationStageRequest.newBuilder()
+            .setBucketReplicationArgs(bucketReplicationArgs.toProtobuf())
+            .setExpectedReplicationStage(currentStage.toProto())
+            .setNewReplicationStage(nextStage.toProto())
+            .build();
+
+    OMRequest omRequest = OMRequest.newBuilder()
+        .setCmdType(Type.SetBucketReplicationStage)
+        .setSetBucketReplicationStageRequest(request)
+        .setClientId(clientId.toString())
+        .build();
+
+    OMResponse omResponse = submitRequest(ozoneManager, omRequest, clientId, callId);
+    if (omResponse == null) {
+      throw new OMException("No response for updating the bucket replication stage from " + currentStage + " to " +
+          nextStage + " for bucket replication args " + bucketReplicationArgs, failResultCodes);
+    }
+
+    if (omResponse.getSuccess()) {
+      LOG.info("Successfully updated the bucket replication stage from {} to {} for bucket replication args {}",
+          currentStage, nextStage, bucketReplicationArgs);
+    } else {
+      throw new OMException("Failed updating the bucket replication stage from " + currentStage + " to " +
+          nextStage + " for bucket replication args " + bucketReplicationArgs, failResultCodes);
+    }
+  }
+
+  public static <T> T waitFor(CheckedSupplier<T, Exception> check, Supplier<Long> checkEveryMillis,
+      Supplier<Long> waitForMillis, String timeoutMessage) throws Exception {
+    Objects.requireNonNull(check, "Input supplier interface should be initialized");
+    Preconditions.checkArgument(waitForMillis.get() >= checkEveryMillis.get(),
+        "Total wait time should be greater than check interval time");
+
+    long st = Time.monotonicNow();
+    T result = check.get();
+
+    while (result == null && (Time.monotonicNow() - st < waitForMillis.get())) {
+      Thread.sleep(checkEveryMillis.get());
+      result = check.get();
+    }
+
+    if (result == null) {
+      throw new TimeoutException(timeoutMessage);
+    }
+    return result;
+  }
+
+  /**
+   * Clear and throw an InterruptedException if the current thread is interrupted.
+   */
+  public static void throwExceptionIfThreadInterrupted(String message) throws InterruptedException {
+    if (Thread.interrupted()) {
+      throw new InterruptedException(message);
     }
   }
 

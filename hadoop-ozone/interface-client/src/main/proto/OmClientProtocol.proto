@@ -178,6 +178,8 @@ enum Type {
   ListBucketReplications = 162;
   BucketReplicationTaskUpdate = 163;
   SetBucketReplicationStatus = 164;
+  SetBucketReplicationStage = 165;
+  SetBucketReplicationInstance = 166;
 }
 
 enum SafeMode {
@@ -351,6 +353,8 @@ message OMRequest {
   optional ListBucketReplicationsRequest    listBucketReplicationsRequest  = 164;
   optional BucketReplicationTaskUpdateRequest bucketReplicationTaskUpdateRequest = 165;
   optional SetBucketReplicationStatusRequest setBucketReplicationStatusRequest = 166;
+  optional SetBucketReplicationStageRequest setBucketReplicationStageRequest = 167;
+  optional SetBucketReplicationInstanceRequest setBucketReplicationInstanceRequest = 168;
 }
 
 message OMResponse {
@@ -508,6 +512,8 @@ message OMResponse {
   optional ListBucketReplicationsResponse    listBucketReplicationsResponse  = 162;
   optional BucketReplicationTaskUpdateResponse bucketReplicationTaskUpdateResponse = 163;
   optional SetBucketReplicationStatusResponse setBucketReplicationStatusResponse = 164;
+  optional SetBucketReplicationStageResponse setBucketReplicationStageResponse = 165;
+  optional SetBucketReplicationInstanceResponse setBucketReplicationInstanceResponse = 166;
 }
 
 enum Status {
@@ -2971,6 +2977,36 @@ message SetBucketReplicationStatusRequest {
 }
 
 message SetBucketReplicationStatusResponse {
+}
+
+message SetBucketReplicationStageRequest {
+  required BucketReplicationArgs bucketReplicationArgs = 1;
+  required hadoop.hdds.BucketReplicationStageProto expectedReplicationStage = 2;
+  required hadoop.hdds.BucketReplicationStageProto newReplicationStage = 3;
+  // This will be set when the request is received in pre-Execute. This
+  // value is used in setting creation/modification time depending on the
+  // request type.
+  optional uint64 modificationTime = 4;
+}
+
+message SetBucketReplicationStageResponse {
+}
+
+message SetBucketReplicationInstanceRequest {
+  required BucketReplicationArgs bucketReplicationArgs = 1;
+  required hadoop.hdds.BucketReplicationStageProto replicationStage = 2;
+  // TODO(BR): Use oneof in proto3
+  optional InitialBatchReplicationInstance initialBatchReplicationInstance = 3;
+  optional IncrementalReplicationInstance incrementalReplicationInstance = 4;
+  optional LiveReplicationInstance liveReplicationInstance = 5;
+
+  // This will be set when the request is received in pre-Execute. This
+  // value is used in setting creation/modification time depending on the
+  // request type.
+  optional uint64 modificationTime = 6;
+}
+
+message SetBucketReplicationInstanceResponse {
 }
 
 message BucketReplicationArgs {

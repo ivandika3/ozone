@@ -97,6 +97,8 @@ import org.apache.hadoop.ozone.om.request.snapshot.OMSnapshotRenameRequest;
 import org.apache.hadoop.ozone.om.request.snapshot.OMSnapshotSetPropertyRequest;
 import org.apache.hadoop.ozone.om.request.sync.OMBucketReplicationCreateRequest;
 import org.apache.hadoop.ozone.om.request.sync.OMBucketReplicationDeleteRequest;
+import org.apache.hadoop.ozone.om.request.sync.OMBucketReplicationSetInstanceRequest;
+import org.apache.hadoop.ozone.om.request.sync.OMBucketReplicationSetStageRequest;
 import org.apache.hadoop.ozone.om.request.sync.OMBucketReplicationSetStatusRequest;
 import org.apache.hadoop.ozone.om.request.sync.OMBucketReplicationTaskUpdateRequest;
 import org.apache.hadoop.ozone.om.request.upgrade.OMCancelPrepareRequest;
@@ -386,6 +388,10 @@ public final class OzoneManagerRatisUtils {
       return new OMBucketReplicationTaskUpdateRequest(omRequest);
     case SetBucketReplicationStatus:
       return new OMBucketReplicationSetStatusRequest(omRequest);
+    case SetBucketReplicationStage:
+      return new OMBucketReplicationSetStageRequest(omRequest);
+    case SetBucketReplicationInstance:
+      return new OMBucketReplicationSetInstanceRequest(omRequest);
     default:
       throw new OMException("Unrecognized write command type request "
           + cmdType, OMException.ResultCodes.INVALID_REQUEST);

@@ -307,6 +307,16 @@ public class JobworkerNodeManager implements JobworkerNodeProtocol, Closeable {
   }
 
   /**
+   * Returns the jobworkers matching the given node status.
+   *
+   * @param nodeStatus node status to filter the jobworkers
+   * @return list of {@link JobworkerInfo} matching the node status.
+   */
+  public List<JobworkerInfo> getJobworkers(JobworkerNodeStatus nodeStatus) {
+    return nodeStateManager.filterNodes(nodeStatus);
+  }
+
+  /**
    * Checks the health of all nodes and transitions their states as needed.
    * This method implements a health check mechanism for Jobworker nodes with the following logic:
    * 1. We get the current time and look back at the time when we got a heartbeat from a node.
