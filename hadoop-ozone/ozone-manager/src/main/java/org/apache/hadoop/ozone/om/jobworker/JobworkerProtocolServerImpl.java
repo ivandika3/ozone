@@ -40,6 +40,7 @@ import org.apache.hadoop.hdds.server.events.EventPublisher;
 import org.apache.hadoop.ozone.audit.AuditLogger;
 import org.apache.hadoop.ozone.audit.AuditLoggerType;
 import org.apache.hadoop.ozone.audit.OMAction;
+import org.apache.hadoop.ozone.jobworker.commands.BucketReplicationTaskCommand;
 import org.apache.hadoop.ozone.jobworker.commands.OMJobworkerCommand;
 import org.apache.hadoop.ozone.jobworker.protocol.JobworkerProtocol;
 import org.apache.hadoop.ozone.om.OzoneManager;
@@ -163,6 +164,14 @@ public class JobworkerProtocolServerImpl implements JobworkerProtocol {
       return builder
           .setCommandType(Type.mockCommand)
           .setJobworkerMockCommandProto(JobworkerMockCommandProto.getDefaultInstance())
+          .build();
+    case bucketReplicationTaskCommand:
+      BucketReplicationTaskCommand bucketReplicationTaskCommand = (BucketReplicationTaskCommand) command;
+      // The jobworker reports the command status by the envelope cmdId, so it must match the command ID
+      return builder
+          .setCommandType(Type.bucketReplicationTaskCommand)
+          .setCmdId(bucketReplicationTaskCommand.getId())
+          .setJobworkerBucketReplicationTaskCommand(bucketReplicationTaskCommand.getProto())
           .build();
 
     case unknownCommand:

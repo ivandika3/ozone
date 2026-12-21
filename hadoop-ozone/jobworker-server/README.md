@@ -21,8 +21,8 @@ The standalone Jobworker registers with OM, sends heartbeats and worker reports,
 receives commands in heartbeat responses, dispatches registered handlers asynchronously,
 and reports command status/results.
 
-This module is the generic foundation only. No production job handler is registered:
-key migration, lifecycle scheduling, rewrite APIs and migration metadata are not included.
+This module is the generic foundation plus the bucket replication task handler. Key migration,
+lifecycle scheduling, rewrite APIs and migration metadata are not included.
 
 ## Enable and start
 
@@ -78,7 +78,7 @@ Workflows must keep what work remains in their own persisted state, make every c
 idempotent (for key rewrites, use the existing atomic rewrite with the expected key
 generation), and change persisted state from listener callbacks only when the OM is
 the ready leader. Worker handlers are statically registered through
-`JobworkerService.createCommandHandlers`; none is registered by default.
+`JobworkerService.createCommandHandlers`; only the bucket replication task handler is registered by default.
 
 Handlers and OM listeners use the existing typed registration/dispatch abstractions.
 A dependent job adds its own command payload/decoder, worker handler, OM listener and

@@ -37,6 +37,7 @@ import org.apache.hadoop.hdds.tracing.TracingUtil;
 import org.apache.hadoop.hdds.upgrade.JobworkerVersion;
 import org.apache.hadoop.hdds.utils.HddsServerUtil;
 import org.apache.hadoop.ozone.jobworker.JobworkerStateMachine;
+import org.apache.hadoop.ozone.jobworker.commands.BucketReplicationTaskCommandHandler;
 import org.apache.hadoop.ozone.jobworker.commands.JobworkerCommandHandler;
 import org.apache.hadoop.ozone.jobworker.states.endpoint.VersionEndpointTask;
 import org.apache.hadoop.ozone.jobworker.version.JobworkerBuildVersionInfo;
@@ -199,7 +200,8 @@ public class JobworkerService extends GenericCli implements Callable<Void> {
 
   /** Creates the statically registered handlers owned by this worker service. */
   protected JobworkerCommandHandler[] createCommandHandlers() {
-    return new JobworkerCommandHandler[0];
+    String threadNamePrefix = "JobWorker-" + jobworkerDetails.getUuidString() + "-";
+    return new JobworkerCommandHandler[] {BucketReplicationTaskCommandHandler.create(threadNamePrefix, conf)};
   }
 
   /**

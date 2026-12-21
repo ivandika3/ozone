@@ -116,6 +116,30 @@ public class JobworkerConfiguration {
           " such as creating OzoneClient that will be used for bucket replication.")
   private String omServiceIds;
 
+  // TODO(BR): This might need to be tuned and made reconfigurable
+  @Config(key = "ozone.jobworker.bucket.replication.thread.max.pool.size",
+      type = ConfigType.INT,
+      tags = {ConfigTag.JOBWORKER},
+      defaultValue = "1",
+      description = "Max number of thread for bucket replication tasks in JobWorker"
+  )
+  private int bucketReplicationThreadMaxPoolSize = 1;
+
+  @Config(key = "ozone.jobworker.bucket.replication.thread.max.queue.size",
+      type = ConfigType.INT,
+      tags = {ConfigTag.JOBWORKER},
+      defaultValue = "30",
+      description = "Max number of bucket replication commands that are queued in JobWorker")
+  private int bucketReplicationThreadMaxQueueSize = 30;
+
+  // TODO(BR): Currently this follows S3G. Tune this after benchmarking the performance.
+  @Config(key = "ozone.jobworker.bucket.replication.buffer.size",
+      type = ConfigType.SIZE,
+      tags = {ConfigTag.JOBWORKER},
+      defaultValue = "4MB",
+      description = "Buffer size for copying key data during bucket replication")
+  private int bucketReplicationBufferSize = 4 * 1024 * 1024;
+
   public static final String OZONE_JOBWORKER_OM_SERVICE_IDS_KEY = "ozone.jobworker.om.service.ids";
 
   public Duration getRpcTimeout() {
@@ -204,5 +228,29 @@ public class JobworkerConfiguration {
 
   public void setOmServiceIds(String omServiceIds) {
     this.omServiceIds = omServiceIds;
+  }
+
+  public int getBucketReplicationMaxThreadPoolSize() {
+    return bucketReplicationThreadMaxPoolSize;
+  }
+
+  public void setBucketReplicationThreadMaxPoolSize(int bucketReplicationThreadMaxPoolSize) {
+    this.bucketReplicationThreadMaxPoolSize = bucketReplicationThreadMaxPoolSize;
+  }
+
+  public int getBucketReplicationThreadMaxQueueSize() {
+    return bucketReplicationThreadMaxQueueSize;
+  }
+
+  public void setBucketReplicationThreadMaxQueueSize(int bucketReplicationThreadMaxQueueSize) {
+    this.bucketReplicationThreadMaxQueueSize = bucketReplicationThreadMaxQueueSize;
+  }
+
+  public int getBucketReplicationBufferSize() {
+    return bucketReplicationBufferSize;
+  }
+
+  public void setBucketReplicationBufferSize(int bucketReplicationBufferSize) {
+    this.bucketReplicationBufferSize = bucketReplicationBufferSize;
   }
 }
