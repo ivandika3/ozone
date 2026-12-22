@@ -1016,6 +1016,32 @@ class TestSCMDRReplicationManager {
   }
 
   @Test
+  void automaticShadowSuppressesCommandAfterStalePlacement() {
+    TestSCMDRReplicationConfig config = config();
+    config.setEnabled(true);
+    RecordingCommandSink sink = new RecordingCommandSink();
+    DatanodeDetails source = sourceDn("dc1");
+    DatanodeDetails target = targetDn("dc2");
+    SCMDRPlacementPolicy placementPolicy = mock(SCMDRPlacementPolicy.class);
+    when(placementPolicy.supportDR()).thenReturn(true);
+    when(placementPolicy.chooseTarget(any(), any(), anyLong()))
+        .thenReturn(SCMDRPlacementPolicy.Result.success(
+            target, "dc1", "dc2"));
+    when(placementPolicy.isAutoShadowedMapping("dc1")).thenReturn(true);
+    SCMDRReplicationManager subject =
+        newManager(config, placementPolicy, sink);
+
+    SCMDRReplicationAssignment assignment =
+        subject.allocateOpenContainerAssignment(1L,
+            Collections.singletonList(source),
+            Collections.singletonList(target), 20L, 0L);
+
+    assertThat(assignment).isNotNull();
+    assertThat(subject.getAssignment(1L)).isNotNull();
+    assertThat(sink.commands()).isEmpty();
+  }
+
+  @Test
   void reservesTargetAllocationForNewAssignment() {
     TestSCMDRReplicationConfig config = config();
     config.setEnabled(true);
@@ -2156,6 +2182,32 @@ class TestSCMDRReplicationManager {
     subject.reconcileAssignments(3500L);
 
     assertThat(sink.startTargetReplicationCommands()).hasSize(2);
+  }
+
+  @Test
+  void automaticShadowSuppressesStartAssignmentRetry() throws Exception {
+    TestSCMDRReplicationConfig config = config();
+    config.setEnabled(true);
+    config.setReconciliationInterval(Duration.ofSeconds(1));
+    SCMDRStateManager stateManager =
+        SCMDRStateManagerTestUtil.newInMemoryStateManager();
+    RecordingCommandSink sink = new RecordingCommandSink();
+    DatanodeDetails source = sourceDn("dc1");
+    DatanodeDetails target = targetDn("dc2");
+    SCMDRPlacementPolicy placementPolicy =
+        spy(placementFailure("no clean target"));
+    doReturn(true).when(placementPolicy).isAutoShadowedMapping("dc1");
+    SCMDRReplicationManager subject =
+        newManager(config, placementPolicy, sink, null, stateManager, null,
+            null, Clock.systemUTC(), false, nodeManagerFor(source, target),
+            null);
+    recordAssignment(subject, assignment(1L, 8L, source, target, 12L,
+        SCMDRReplicationAssignment.State.OPEN, 0));
+    stateManager.putProgress(progress(1L, 8L, 10L, 12L, target));
+
+    subject.reconcileAssignments(2000L);
+
+    assertThat(sink.startTargetReplicationCommands()).isEmpty();
   }
 
   @Test
@@ -3621,6 +3673,92 @@ class TestSCMDRReplicationManager {
   }
 
   @Test
+  void automaticShadowSuppressesPersistedAssignmentReissue() {
+    TestSCMDRReplicationConfig config = config();
+    config.setEnabled(true);
+    RecordingCommandSink sink = new RecordingCommandSink();
+    DatanodeDetails source = sourceDn("dc1");
+    DatanodeDetails target = targetDn("dc2");
+    SCMDRReplicationAssignment open =
+        new SCMDRReplicationAssignment.Builder()
+            .setContainerID(1L)
+            .setAssignmentEpoch(7L)
+            .setSourceDns(Collections.singletonList(source))
+            .setTargetDn(target)
+            .setSourceDataCenter("dc1")
+            .setTargetDataCenter("dc2")
+            .setSourceBlockCommitSequenceId(100L)
+            .setState(State.OPEN)
+            .setPreviousState(State.OPEN)
+            .build();
+    SCMDRStateManager stateManager = mock(SCMDRStateManager.class);
+    when(stateManager.getAssignments())
+        .thenReturn(Collections.singletonList(open));
+    SCMDRPlacementPolicy placementPolicy = mock(SCMDRPlacementPolicy.class);
+    when(placementPolicy.supportDR()).thenReturn(true);
+    when(placementPolicy.isAutoShadowedMapping("dc1")).thenReturn(true);
+    SCMDRReplicationManager subject =
+        newManagerWithAssignmentsReissue(config, placementPolicy, sink, null,
+            stateManager, null, SCMContext.emptyContext());
+
+    subject.reconcileAssignments(1_000L);
+
+    assertThat(sink.commands()).isEmpty();
+  }
+
+  @Test
+  void automaticShadowSuppressesPromotionAndFallbackRetries()
+      throws Exception {
+    TestSCMDRReplicationConfig config = config();
+    config.setEnabled(true);
+    config.setReconciliationInterval(Duration.ofSeconds(30));
+    RecordingCommandSink sink = new RecordingCommandSink();
+    DatanodeDetails source = sourceDn("dc1");
+    DatanodeDetails target = targetDn("dc2");
+    SCMDRReplicationAssignment promoting = assignmentWithStateEnterTime(
+        1L, 7L, source, target, State.PROMOTING, 0L);
+    SCMDRReplicationAssignment fallback = assignmentWithStateEnterTime(
+        2L, 8L, source, target, State.FALLBACK_COPY_PENDING, 0L);
+    SCMDRStateManager stateManager = mock(SCMDRStateManager.class);
+    when(stateManager.getAssignments())
+        .thenReturn(Arrays.asList(promoting, fallback));
+    SCMDRPlacementPolicy placementPolicy = mock(SCMDRPlacementPolicy.class);
+    when(placementPolicy.supportDR()).thenReturn(true);
+    when(placementPolicy.isAutoShadowedMapping("dc1")).thenReturn(true);
+    SCMDRReplicationManager subject = newManager(config, placementPolicy, sink,
+        null, stateManager, null, null, Clock.systemUTC(), false,
+        nodeManagerFor(target), null);
+
+    subject.reconcileAssignments(1_000L);
+
+    assertThat(sink.commands()).isEmpty();
+  }
+
+  @Test
+  void automaticShadowSuppressesLiveFallbackReport() {
+    TestSCMDRReplicationConfig config = config();
+    config.setEnabled(true);
+    RecordingCommandSink sink = new RecordingCommandSink();
+    DatanodeDetails source = sourceDn("dc1");
+    DatanodeDetails target = targetDn("dc2");
+    SCMDRPlacementPolicy placementPolicy = mock(SCMDRPlacementPolicy.class);
+    when(placementPolicy.isAutoShadowedMapping("dc1")).thenReturn(true);
+    SCMDRReplicationManager subject =
+        newManager(config, placementPolicy, sink);
+    SCMDRReplicationAssignment assignment = assignment(1L, 7L,
+        Collections.singletonList(source), target, "dc1", "dc2", 100L,
+        State.OPEN);
+    recordAssignment(subject, assignment);
+
+    assertThat(subject.handleProgressReport(target,
+        report(assignment, 90L, 100L, 1_000L,
+            Status.FALLBACK_REQUIRED, "DELTA_GAP"), 2_000L)).isTrue();
+
+    assertThat(subject.getAssignment(1L).getState()).isEqualTo(State.OPEN);
+    assertThat(sink.commands()).isEmpty();
+  }
+
+  @Test
   void fallbackReportDoesNotAlsoStartValidation() throws Exception {
     TestSCMDRReplicationConfig config = config();
     config.setEnabled(true);
@@ -3676,6 +3814,53 @@ class TestSCMDRReplicationManager {
         .isEqualTo(State.CLOSED_CATCHING_UP);
     assertThat(sink.fallbackCopyCommands()).isEmpty();
     assertThat(sink.drValidationCommands()).isEmpty();
+  }
+
+  @Test
+  void automaticShadowSuppressesLiveValidationReport() {
+    TestSCMDRReplicationConfig config = config();
+    config.setEnabled(true);
+    RecordingCommandSink sink = new RecordingCommandSink();
+    DatanodeDetails source = sourceDn("dc1");
+    DatanodeDetails target = targetDn("dc2");
+    SCMDRPlacementPolicy placementPolicy = mock(SCMDRPlacementPolicy.class);
+    when(placementPolicy.isAutoShadowedMapping("dc1")).thenReturn(true);
+    SCMDRReplicationManager subject =
+        newManager(config, placementPolicy, sink);
+    SCMDRReplicationAssignment assignment = assignment(1L, 7L,
+        Collections.singletonList(source), target, "dc1", "dc2", 100L,
+        State.CLOSED_CATCHING_UP);
+    recordAssignment(subject, assignment);
+
+    assertThat(subject.handleProgressReport(target,
+        validatedReport(assignment, source, 1_000L), 2_000L)).isTrue();
+
+    assertThat(subject.getAssignment(1L).getState())
+        .isEqualTo(State.CLOSED_CATCHING_UP);
+    assertThat(sink.commands()).isEmpty();
+  }
+
+  @Test
+  void automaticShadowSuppressesSourceLifecycleTransition() {
+    TestSCMDRReplicationConfig config = config();
+    config.setEnabled(true);
+    RecordingCommandSink sink = new RecordingCommandSink();
+    DatanodeDetails source = sourceDn("dc1");
+    DatanodeDetails target = targetDn("dc2");
+    SCMDRPlacementPolicy placementPolicy = mock(SCMDRPlacementPolicy.class);
+    when(placementPolicy.isAutoShadowedMapping("dc1")).thenReturn(true);
+    SCMDRReplicationManager subject =
+        newManager(config, placementPolicy, sink);
+    SCMDRReplicationAssignment assignment = assignment(1L, 7L,
+        Collections.singletonList(source), target, "dc1", "dc2", 100L,
+        State.OPEN);
+    recordAssignment(subject, assignment);
+
+    subject.handleSourceContainerState(
+        container(1L, HddsProtos.LifeCycleState.CLOSED));
+
+    assertThat(subject.getAssignment(1L).getState()).isEqualTo(State.OPEN);
+    assertThat(sink.commands()).isEmpty();
   }
 
   @Test

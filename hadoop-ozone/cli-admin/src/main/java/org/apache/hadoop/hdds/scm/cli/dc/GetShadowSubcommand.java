@@ -42,11 +42,21 @@ public class GetShadowSubcommand extends ScmSubcommand {
         DataCenterCommandUtils.genGetShadowCommand()).getGetShadowResponse();
 
     List<String> shadow = DataCenterCommandUtils.getShadow(getShadowResponseProto);
+    List<String> autoShadow = DataCenterCommandUtils.getAutoShadow(getShadowResponseProto);
+    List<String> effectiveShadow = DataCenterCommandUtils.getEffectiveShadow(getShadowResponseProto);
 
-    System.out.println("======= Shadow Data Centers =======");
+    System.out.println("======= Manual Shadow Data Centers =======");
     for (String dc : shadow) {
       System.out.println("  - " + dc);
     }
-    System.out.println("============================");
+    System.out.println("======= Automatic Shadow Data Centers =======");
+    for (String dc : autoShadow) {
+      System.out.println("  - " + dc);
+    }
+    System.out.println("======= Effective Shadow Data Centers =======");
+    for (String dc : effectiveShadow) {
+      System.out.println("  - " + dc);
+    }
+    System.out.println("============================================");
   }
 }

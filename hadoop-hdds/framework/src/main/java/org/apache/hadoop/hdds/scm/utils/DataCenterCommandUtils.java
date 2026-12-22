@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.hdds.scm.utils;
 
+import static org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandType.CLEAR_AUTO_SHADOW;
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandType.GET_HOST_MAP;
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandType.GET_SHADOW;
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandType.SET_HOST_MAP;
@@ -25,6 +26,7 @@ import static org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProt
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterClearAutoShadowRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterGetHostMapRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterGetHostMapResponseProto;
@@ -64,6 +66,14 @@ public final class DataCenterCommandUtils {
     return responseProto.getShadowDcList();
   }
 
+  public static List<String> getAutoShadow(DataCenterGetShadowResponseProto responseProto) {
+    return responseProto.getAutoShadowDcList();
+  }
+
+  public static List<String> getEffectiveShadow(DataCenterGetShadowResponseProto responseProto) {
+    return responseProto.getEffectiveShadowDcList();
+  }
+
   public static List<String> getShadow(DataCenterSetShadowRequestProto requestProto) {
     return requestProto.getShadowDcList();
   }
@@ -94,8 +104,13 @@ public final class DataCenterCommandUtils {
     return setHostMapBuilder.build();
   }
 
-  public static DataCenterGetShadowResponseProto genGetShadowResponseProto(List<String> shadow) {
-    return DataCenterGetShadowResponseProto.newBuilder().addAllShadowDc(shadow).build();
+  public static DataCenterGetShadowResponseProto genGetShadowResponseProto(List<String> shadow,
+      List<String> autoShadow, List<String> effectiveShadow) {
+    return DataCenterGetShadowResponseProto.newBuilder()
+        .addAllShadowDc(shadow)
+        .addAllAutoShadowDc(autoShadow)
+        .addAllEffectiveShadowDc(effectiveShadow)
+        .build();
   }
 
   public static DataCenterSetShadowRequestProto genSetShadowRequestProto(List<String> shadow) {
@@ -130,6 +145,13 @@ public final class DataCenterCommandUtils {
     return DataCenterCommandRequestProto.newBuilder()
         .setType(SET_SHADOW)
         .setSetShadowRequest(genSetShadowRequestProto(list))
+        .build();
+  }
+
+  public static DataCenterCommandRequestProto genClearAutoShadowCommand(String dataCenter) {
+    return DataCenterCommandRequestProto.newBuilder()
+        .setType(CLEAR_AUTO_SHADOW)
+        .setClearAutoShadowRequest(DataCenterClearAutoShadowRequestProto.newBuilder().setDataCenter(dataCenter))
         .build();
   }
 }

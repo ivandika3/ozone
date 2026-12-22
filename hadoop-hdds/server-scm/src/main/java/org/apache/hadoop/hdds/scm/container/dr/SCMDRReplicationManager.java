@@ -844,7 +844,19 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
       persistProgressCheckpoint(accepted, nowMillis);
     }
     assignment = getAssignment(report.getContainerID());
-    if (assignment != null && shouldRun()) {
+    /*
+     * Progress from the assigned target is still accepted and checkpointed
+     * above, preserving the latest state reported by a healthy DN. However,
+     * handling accepted progress can advance the assignment lifecycle and
+     * schedule additional DR commands, which must remain paused while automatic
+     * shadow marks the source mapping as affected by a data center incident.
+     *
+     * This intentionally checks only automatic shadow. Manual shadow retains
+     * its existing operator-controlled placement and pipeline behavior; making
+     * it suspend persisted DR assignments would change those semantics.
+     * Automatic shadow explicitly pauses active mappings until it is cleared.
+     */
+    if (assignment != null && shouldRun() && !isAutoShadowed(assignment)) {
       handleAcceptedProgressReport(report, accepted, nowMillis,
           actionTimerGeneration);
     }
@@ -1642,7 +1654,7 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
 
   private void maybeStartPromotion(
       @Nullable SCMDRReplicationAssignment assignment, long nowMillis) {
-    if (!shouldRun() || !isReadyForPromotion(assignment)) {
+    if (!shouldRun() || isAutoShadowed(assignment) || !isReadyForPromotion(assignment)) {
       return;
     }
     sendValidationCommand(assignment);
@@ -2152,7 +2164,7 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
       return;
     }
     SCMDRReplicationAssignment assignment = getAssignment(container.getContainerID());
-    if (assignment == null) {
+    if (assignment == null || isAutoShadowed(assignment)) {
       return;
     }
     handleActiveSourceContainerState(container);
@@ -2190,6 +2202,10 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
     // Source closure may find progress already caught up. Otherwise the next
     // accepted progress report performs the same promotion readiness check.
     maybeStartPromotion(assignment, System.currentTimeMillis());
+  }
+
+  private boolean isAutoShadowed(@Nullable SCMDRReplicationAssignment assignment) {
+    return assignment != null && placementPolicy.isAutoShadowedMapping(assignment.getSourceDataCenter());
   }
 
   private boolean retryPromotionCommand(SCMDRReplicationAssignment assignment,
@@ -2379,6 +2395,10 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
         return ReconciliationAction.SOURCE_CONTAINER_MISSING;
       }
     }
+    if (assignment.getState() != SCMDRReplicationAssignment.State.PROMOTED &&
+        placementPolicy.isAutoShadowedMapping(assignment.getSourceDataCenter())) {
+      return ReconciliationAction.NONE;
+    }
     ContainerID containerID = ContainerID.valueOf(assignment.getContainerID());
     synchronized (targetAllocations) {
       if (reissuePending || targetAllocationsToRestore.containsKey(containerID)) {
@@ -2553,6 +2573,9 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
       SCMDRReplicationAssignment assignment, long nowMillis,
       long actionTimerGeneration) {
     long containerID = assignment.getContainerID();
+    if (placementPolicy.isAutoShadowedMapping(assignment.getSourceDataCenter())) {
+      return false;
+    }
     if (!isReassignable(assignment, assignment.getAssignmentEpoch())) {
       containerActionTimers.clearStartCommandTime(containerID);
       return false;
@@ -2606,6 +2629,11 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
   private boolean reissuePersistedAssignment(
       SCMDRReplicationAssignment assignment, long nowMillis,
       long actionTimerGeneration) {
+    if (placementPolicy.isAutoShadowedMapping(assignment.getSourceDataCenter())) {
+      LOG.info("Skipping DR assignment reissue for container {} because source mapping {} is automatically shadowed.",
+          assignment.getContainerID(), assignment.getSourceDataCenter());
+      return false;
+    }
     switch (assignment.getState()) {
     case OPEN:
     case CLOSED_CATCHING_UP:
@@ -2632,7 +2660,7 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
   private void sendStartTargetContainerReplicationCommand(
       SCMDRReplicationAssignment assignment, long nowMillis,
       long actionTimerGeneration) {
-    if (shouldSkipAssignmentCommands(assignment)) {
+    if (isAutoShadowed(assignment) || shouldSkipAssignmentCommands(assignment)) {
       return;
     }
     LOG.debug("Sending DRStartTargetContainerReplicationCommand to target DN for assignment {}", assignment);
@@ -2646,7 +2674,7 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
 
   private synchronized void sendValidationCommand(
       SCMDRReplicationAssignment assignment) {
-    if (!shouldRun() || shouldSkipAssignmentCommands(assignment)) {
+    if (!shouldRun() || isAutoShadowed(assignment) || shouldSkipAssignmentCommands(assignment)) {
       return;
     }
     DatanodeDetails source = selectValidationSource(assignment);
@@ -2691,7 +2719,7 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
 
   private void sendPromotionCommand(SCMDRReplicationAssignment assignment,
       long nowMillis, long actionTimerGeneration) {
-    if (shouldSkipAssignmentCommands(assignment)) {
+    if (isAutoShadowed(assignment) || shouldSkipAssignmentCommands(assignment)) {
       return;
     }
     LOG.debug("Sending DRPromoteTargetContainerCommand to target DN for assignment {}", assignment);
@@ -2722,7 +2750,7 @@ public class SCMDRReplicationManager extends StatefulService<SCMDRReplicationCon
    * @return true if a datanode command was dispatched
    */
   private boolean sendFallbackCopyCommand(SCMDRReplicationAssignment assignment) {
-    if (shouldSkipAssignmentCommands(assignment)) {
+    if (isAutoShadowed(assignment) || shouldSkipAssignmentCommands(assignment)) {
       return false;
     }
     List<DatanodeDetails> sources = selectFallbackSources(assignment);

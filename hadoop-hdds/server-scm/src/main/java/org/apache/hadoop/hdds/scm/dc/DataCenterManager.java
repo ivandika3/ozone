@@ -18,20 +18,25 @@
 package org.apache.hadoop.hdds.scm.dc;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
+import org.apache.hadoop.hdds.protocol.DatanodeDetails;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterManagerConfigurationProto;
 import org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.ha.StatefulService;
 import org.apache.hadoop.hdds.scm.ha.StatefulServiceDefinition;
+import org.apache.hadoop.hdds.scm.net.NetConstants;
 import org.apache.hadoop.hdds.scm.net.NetworkTopology;
 import org.apache.hadoop.hdds.scm.net.Node;
 import org.apache.hadoop.hdds.scm.server.StorageContainerManager;
@@ -42,7 +47,9 @@ import org.slf4j.LoggerFactory;
  * DataCenterManager manages the persisted data center relationships of the
  * cluster: the host map (which data centers host the replicas of a source
  * data center) and the shadow data centers (data centers that should not be
- * used for new writes).
+ * used for new writes). A data center can be shadowed manually by the
+ * operator or automatically by {@link DataCenterAutoShadowMonitor}; the
+ * effective shadow set is the union of both.
  */
 public class DataCenterManager extends StatefulService<DataCenterManagerConfigurationProto> {
   public static final Logger LOG = LoggerFactory.getLogger(DataCenterManager.class);
@@ -52,11 +59,12 @@ public class DataCenterManager extends StatefulService<DataCenterManagerConfigur
   public static final StatefulServiceDefinition<DataCenterManagerConfigurationProto> SERVICE_DEFINITION =
       new StatefulServiceDefinition<>(SERVICE_NAME, DataCenterManagerConfigurationProto.parser());
 
-  private StorageContainerManager scm;
+  private final StorageContainerManager scm;
   private final SCMContext scmContext;
-  private ReentrantLock lock;
-  private AtomicReference<DataCenterManagerConfiguration> configRef;
-  private AtomicBoolean isRunning;
+  private final ReentrantLock lock;
+  private final AtomicReference<DataCenterManagerConfiguration> configRef;
+  private final AtomicBoolean initialized;
+  private final DataCenterAutoShadowMetrics autoShadowMetrics;
 
   public DataCenterManager(StorageContainerManager scm) {
     super(scm.getStatefulServiceStateManager(), SERVICE_DEFINITION);
@@ -64,8 +72,9 @@ public class DataCenterManager extends StatefulService<DataCenterManagerConfigur
     this.scmContext = scm.getScmContext();
 
     this.lock = new ReentrantLock();
-    this.isRunning = new AtomicBoolean(false);
+    this.initialized = new AtomicBoolean(false);
     this.configRef = new AtomicReference<>();
+    this.autoShadowMetrics = DataCenterAutoShadowMetrics.create();
     scm.getSCMServiceManager().register(this);
   }
 
@@ -107,7 +116,8 @@ public class DataCenterManager extends StatefulService<DataCenterManagerConfigur
       LOG.info("Persisted configuration for DataCenterManager: " + configuration);
 
       this.configRef.set(configuration);
-      this.isRunning.set(true);
+      this.initialized.set(true);
+      autoShadowMetrics.setAutoShadowDataCenters(configuration.getAutoShadow());
     } finally {
       lock.unlock();
     }
@@ -117,83 +127,319 @@ public class DataCenterManager extends StatefulService<DataCenterManagerConfigur
   public void stop() {
     lock.lock();
     try {
-      isRunning.set(false);
+      initialized.set(false);
+      autoShadowMetrics.unregister();
     } finally {
       lock.unlock();
     }
   }
 
   public Map<String, List<String>> getHostMap() throws SCMException {
-    checkRunning();
+    checkInitialized();
     return configRef.get().getHostMap();
   }
 
   public void setHostMap(Map<String, List<String>> hostMap) throws IOException, TimeoutException {
-    checkRunning();
-    LOG.debug("Setting HostMap from " + configRef.get().getHostMap() + " to " + hostMap + ".");
     lock.lock();
     try {
-      DataCenterManagerConfiguration conf = configRef.get();
+      checkInitialized();
+      LOG.debug("Setting HostMap from " + configRef.get().getHostMap() + " to " + hostMap + ".");
+      DataCenterManagerConfiguration conf = configRef.get().copy();
       conf.setHostMap(hostMap);
-      configRef.set(conf);
       saveConfiguration(conf.toProtobufBuilder().build());
+      configRef.set(conf);
     } finally {
       lock.unlock();
     }
   }
 
+  /**
+   * Returns the effective shadow data centers, i.e. the union of the manual
+   * and the automatic shadow data centers.
+   */
   public List<String> getShadow() throws SCMException {
-    checkRunning();
+    checkInitialized();
+    return configRef.get().getEffectiveShadow();
+  }
+
+  public List<String> getManualShadow() throws SCMException {
+    checkInitialized();
     return configRef.get().getShadow();
   }
 
+  public List<String> getAutoShadow() throws SCMException {
+    checkInitialized();
+    return configRef.get().getAutoShadow();
+  }
+
+  public ShadowState getShadowState() throws SCMException {
+    checkInitialized();
+    DataCenterManagerConfiguration configuration = configRef.get();
+    return new ShadowState(configuration.getShadow(), configuration.getAutoShadow(),
+        configuration.getEffectiveShadow());
+  }
+
   /**
-   * Sets the shadow data centers and closes the pipelines which have a
-   * datanode in any of them.
+   * Returns whether the source data center or any of its host data centers is
+   * automatically shadowed.
+   */
+  public boolean isAutoShadowedMapping(String sourceDataCenter) throws SCMException {
+    checkInitialized();
+    return isAutoShadowedMapping(configRef.get(), sourceDataCenter);
+  }
+
+  /**
+   * Sets the manual shadow data centers and closes the pipelines which have a
+   * datanode in any effective shadow data center.
    *
    * @return the number of closed pipelines
    */
   public int setShadow(List<String> shadow) throws IOException, TimeoutException {
-    checkRunning();
-    LOG.debug("Setting Shadow from " + configRef.get().getShadow() + " to " + shadow + ".");
     lock.lock();
     try {
+      checkInitialized();
+      LOG.debug("Setting manual Shadow from {} to {}.", configRef.get().getShadow(), shadow);
       List<String> shadowDataCenters = shadow == null ? Collections.emptyList() : shadow;
-      List<Node> dataCenters = getDataCenters(shadowDataCenters);
-      DataCenterManagerConfiguration conf = configRef.get();
+      validateDataCenters(shadowDataCenters);
+      DataCenterManagerConfiguration conf = configRef.get().copy();
       conf.setShadow(shadowDataCenters);
-      configRef.set(conf);
       saveConfiguration(conf.toProtobufBuilder().build());
-      int closedPipelines = scm.getPipelineManager().closePipelines(
-          pipeline -> pipeline.getNodes().stream().anyMatch(datanode -> dataCenters.stream()
-              .anyMatch(dataCenter -> PlacementPolicyDataCenterAwareUtils.isNodeInDataCenter(datanode, dataCenter))));
-      LOG.info("Set shadow data centers to {} and closed {} pipelines.", shadowDataCenters, closedPipelines);
+      configRef.set(conf);
+      int closedPipelines = closePipelines(conf.getEffectiveShadow(), false);
+      LOG.info("Set manual shadow data centers to {} and closed {} pipelines.", shadowDataCenters, closedPipelines);
       return closedPipelines;
     } finally {
       lock.unlock();
     }
   }
 
-  private List<Node> getDataCenters(List<String> shadowDataCenters) throws SCMException {
+  int addAutoShadow(List<String> dataCenters) throws IOException, TimeoutException {
+    return addAutoShadow(dataCenters, null).getClosedPipelines();
+  }
+
+  AutoShadowResult addAutoShadow(List<String> dataCenters, Set<String> eligibleDataCenters)
+      throws IOException, TimeoutException {
+    lock.lock();
+    try {
+      checkInitialized();
+      if (dataCenters == null || dataCenters.isEmpty()) {
+        return AutoShadowResult.empty();
+      }
+      validateDataCenters(dataCenters);
+      DataCenterManagerConfiguration current = configRef.get();
+      LinkedHashSet<String> autoShadow = new LinkedHashSet<>(current.getAutoShadow());
+      LinkedHashSet<String> additions = new LinkedHashSet<>(dataCenters);
+      additions.removeAll(autoShadow);
+      // The monitor evaluates outside this lock. Recheck against the current
+      // manual and automatic shadow snapshot before publishing its decision.
+      LinkedHashSet<String> suppressed = suppressLastDataCenter(
+          additions, eligibleDataCenters, current.getEffectiveShadow());
+      additions.removeAll(suppressed);
+      if (additions.isEmpty()) {
+        return new AutoShadowResult(Collections.emptySet(), suppressed, 0);
+      }
+
+      autoShadow.addAll(additions);
+      DataCenterManagerConfiguration conf = current.copy();
+      conf.setAutoShadow(new ArrayList<>(autoShadow));
+      // Publish only the configuration which the state manager accepted.
+      saveConfiguration(conf.toProtobufBuilder().build());
+      configRef.set(conf);
+      autoShadowMetrics.setAutoShadowDataCenters(autoShadow.size());
+      additions.forEach(dataCenter -> autoShadowMetrics.setAutoShadow(dataCenter, true));
+      int closedPipelines = closePipelines(new ArrayList<>(additions), true);
+      LOG.warn("Automatically shadowed data centers {} and closed {} pipelines.", additions, closedPipelines);
+      return new AutoShadowResult(additions, suppressed, closedPipelines);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * Clears the automatic shadow ownership of a data center.
+   *
+   * @return true if the data center was automatically shadowed
+   */
+  public boolean clearAutoShadow(String dataCenter) throws IOException, TimeoutException {
+    lock.lock();
+    try {
+      checkInitialized();
+      DataCenterManagerConfiguration current = configRef.get();
+      List<String> autoShadow = new ArrayList<>(current.getAutoShadow());
+      if (!autoShadow.remove(dataCenter)) {
+        return false;
+      }
+      DataCenterManagerConfiguration conf = current.copy();
+      conf.setAutoShadow(autoShadow);
+      saveConfiguration(conf.toProtobufBuilder().build());
+      configRef.set(conf);
+      autoShadowMetrics.setAutoShadowDataCenters(autoShadow.size());
+      autoShadowMetrics.setAutoShadow(dataCenter, false);
+      LOG.info("Cleared automatic shadow ownership for data center {}.", dataCenter);
+      return true;
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  int reconcileAutoShadowPipelines() throws IOException {
+    lock.lock();
+    try {
+      checkInitialized();
+      return closePipelines(configRef.get().getAutoShadow(), true);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  DataCenterAutoShadowMetrics getAutoShadowMetrics() {
+    return autoShadowMetrics;
+  }
+
+  /**
+   * Returns whether the persisted configuration has been loaded into memory.
+   */
+  boolean isInitialized() {
+    return initialized.get();
+  }
+
+  private static LinkedHashSet<String> suppressLastDataCenter(Set<String> additions,
+      Set<String> eligibleDataCenters, List<String> effectiveShadow) {
+    LinkedHashSet<String> suppressed = new LinkedHashSet<>();
+    if (eligibleDataCenters == null || eligibleDataCenters.isEmpty()) {
+      return suppressed;
+    }
+
+    LinkedHashSet<String> currentlyUnshadowed = new LinkedHashSet<>(eligibleDataCenters);
+    currentlyUnshadowed.removeAll(effectiveShadow);
+    LinkedHashSet<String> newlyShadowed = new LinkedHashSet<>(additions);
+    newlyShadowed.retainAll(currentlyUnshadowed);
+    if (!currentlyUnshadowed.isEmpty() && newlyShadowed.containsAll(currentlyUnshadowed)) {
+      suppressed.addAll(newlyShadowed);
+    }
+    return suppressed;
+  }
+
+  private static boolean isAutoShadowedMapping(DataCenterManagerConfiguration configuration,
+      String sourceDataCenter) {
+    if (sourceDataCenter == null) {
+      return false;
+    }
+    Set<String> autoShadow = new LinkedHashSet<>(configuration.getAutoShadow());
+    return autoShadow.contains(sourceDataCenter) ||
+        configuration.getHostMap().getOrDefault(sourceDataCenter, Collections.emptyList())
+            .stream().anyMatch(autoShadow::contains);
+  }
+
+  private int closePipelines(List<String> shadowDataCenters, boolean recordAutoShadowMetrics) throws IOException {
     if (shadowDataCenters.isEmpty()) {
-      return Collections.emptyList();
+      return 0;
     }
     NetworkTopology topology = scm.getScmNodeManager().getClusterNetworkTopologyMap();
-    PlacementPolicyDataCenterAwareUtils.checkDataCenter(topology, SERVICE_NAME);
-    Map<String, Node> dataCenters = topology.getNodes(PlacementPolicyDataCenterAwareUtils.getDataCenterLevel(topology))
+    int dataCenterLevel = PlacementPolicyDataCenterAwareUtils.getDataCenterLevel(topology, SERVICE_NAME);
+    int closedPipelines = 0;
+    for (String dataCenterName : new LinkedHashSet<>(shadowDataCenters)) {
+      if (recordAutoShadowMetrics) {
+        autoShadowMetrics.incrementPipelineClosureAttempt(dataCenterName);
+      }
+      try {
+        closedPipelines += scm.getPipelineManager().closePipelines(pipeline -> pipeline.getNodes().stream()
+            .anyMatch(datanode -> isNodeInDataCenter(datanode, dataCenterName, dataCenterLevel)));
+        if (recordAutoShadowMetrics) {
+          autoShadowMetrics.incrementPipelineClosureSuccess(dataCenterName);
+        }
+      } catch (IOException ex) {
+        LOG.error("Failed to close pipelines for shadow data center {}.", dataCenterName, ex);
+        throw ex;
+      }
+    }
+    return closedPipelines;
+  }
+
+  private static boolean isNodeInDataCenter(DatanodeDetails datanode, String dataCenterName, int dataCenterLevel) {
+    if (datanode == null || datanode.getNetworkLocation() == null) {
+      return false;
+    }
+    // Do not resolve the data center node from the network topology: once all
+    // the datanodes of a data center are dead, its topology node is removed.
+    String[] location = datanode.getNetworkLocation().split(NetConstants.PATH_SEPARATOR_STR);
+    return location.length >= dataCenterLevel && dataCenterName.equals(location[dataCenterLevel - 1]);
+  }
+
+  private void validateDataCenters(List<String> dataCenters) throws SCMException {
+    if (dataCenters.isEmpty()) {
+      return;
+    }
+    NetworkTopology topology = scm.getScmNodeManager().getClusterNetworkTopologyMap();
+    int dataCenterLevel = PlacementPolicyDataCenterAwareUtils.getDataCenterLevel(topology, SERVICE_NAME);
+    Map<String, Node> dataCenterNodes = topology.getNodes(dataCenterLevel)
         .stream().collect(Collectors.toMap(Node::getNetworkName, node -> node));
-    for (String shadowDataCenter : shadowDataCenters) {
-      if (!dataCenters.containsKey(shadowDataCenter)) {
-        throw new SCMException("Unknown data center " + shadowDataCenter,
+    for (String dataCenter : dataCenters) {
+      if (!dataCenterNodes.containsKey(dataCenter)) {
+        throw new SCMException("Unknown data center " + dataCenter,
             SCMException.ResultCodes.FAILED_TO_FIND_SUITABLE_NODE);
       }
     }
-    return shadowDataCenters.stream().map(dataCenters::get).collect(Collectors.toList());
   }
 
-  void checkRunning() throws SCMException {
-    if (!isRunning.get()) {
+  void checkInitialized() throws SCMException {
+    if (!initialized.get()) {
       throw new SCMException(SCMException.ResultCodes.DATA_CENTER_MANAGER_NOT_READY);
+    }
+  }
+
+  static final class AutoShadowResult {
+    private final List<String> addedDataCenters;
+    private final List<String> suppressedDataCenters;
+    private final int closedPipelines;
+
+    private AutoShadowResult(Set<String> addedDataCenters, Set<String> suppressedDataCenters, int closedPipelines) {
+      this.addedDataCenters = Collections.unmodifiableList(new ArrayList<>(addedDataCenters));
+      this.suppressedDataCenters = Collections.unmodifiableList(new ArrayList<>(suppressedDataCenters));
+      this.closedPipelines = closedPipelines;
+    }
+
+    static AutoShadowResult empty() {
+      return new AutoShadowResult(Collections.emptySet(), Collections.emptySet(), 0);
+    }
+
+    List<String> getAddedDataCenters() {
+      return addedDataCenters;
+    }
+
+    List<String> getSuppressedDataCenters() {
+      return suppressedDataCenters;
+    }
+
+    int getClosedPipelines() {
+      return closedPipelines;
+    }
+  }
+
+  /**
+   * Immutable snapshot of all shadow configuration views.
+   */
+  public static final class ShadowState {
+    private final List<String> manualShadow;
+    private final List<String> autoShadow;
+    private final List<String> effectiveShadow;
+
+    private ShadowState(List<String> manualShadow, List<String> autoShadow, List<String> effectiveShadow) {
+      this.manualShadow = Collections.unmodifiableList(new ArrayList<>(manualShadow));
+      this.autoShadow = Collections.unmodifiableList(new ArrayList<>(autoShadow));
+      this.effectiveShadow = Collections.unmodifiableList(new ArrayList<>(effectiveShadow));
+    }
+
+    public List<String> getManualShadow() {
+      return manualShadow;
+    }
+
+    public List<String> getAutoShadow() {
+      return autoShadow;
+    }
+
+    public List<String> getEffectiveShadow() {
+      return effectiveShadow;
     }
   }
 

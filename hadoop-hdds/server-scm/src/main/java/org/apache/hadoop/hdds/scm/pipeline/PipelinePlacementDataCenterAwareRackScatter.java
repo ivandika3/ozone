@@ -18,7 +18,6 @@
 package org.apache.hadoop.hdds.scm.pipeline;
 
 import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.RACK_LEVEL_FROM_LEAF;
-import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.checkDataCenter;
 import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.getCandidateDataCenters;
 import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.getDataCenterLevel;
 import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.getShadowDataCenters;
@@ -74,8 +73,7 @@ public class PipelinePlacementDataCenterAwareRackScatter
       ReplicationType replicationType) {
     super(nodeManager, stateManager, conf, replicationType);
     this.networkTopology = nodeManager.getClusterNetworkTopologyMap();
-    checkDataCenter(networkTopology, getClass().getSimpleName());
-    this.dcLevelFromRoot = getDataCenterLevel(networkTopology);
+    this.dcLevelFromRoot = getDataCenterLevel(networkTopology, getClass().getSimpleName());
     this.dataCenterManager = dataCenterManager;
   }
 

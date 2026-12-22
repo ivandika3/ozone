@@ -18,7 +18,9 @@
 package org.apache.hadoop.hdds.scm.dc;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterHostEntry;
@@ -36,10 +38,12 @@ public class DataCenterManagerConfiguration {
 
   private Map<String, List<String>> hostMap;
   private List<String> shadow;
+  private List<String> autoShadow;
 
   public DataCenterManagerConfiguration() {
     hostMap = new HashMap<>();
     shadow = new ArrayList<>();
+    autoShadow = new ArrayList<>();
   }
 
   public Map<String, List<String>> getHostMap() {
@@ -51,11 +55,25 @@ public class DataCenterManagerConfiguration {
   }
 
   public List<String> getShadow() {
-    return shadow;
+    return Collections.unmodifiableList(shadow);
   }
 
   public void setShadow(List<String> shadow) {
-    this.shadow = shadow;
+    this.shadow = shadow == null ? new ArrayList<>() : new ArrayList<>(new LinkedHashSet<>(shadow));
+  }
+
+  public List<String> getAutoShadow() {
+    return Collections.unmodifiableList(autoShadow);
+  }
+
+  public void setAutoShadow(List<String> autoShadow) {
+    this.autoShadow = autoShadow == null ? new ArrayList<>() : new ArrayList<>(new LinkedHashSet<>(autoShadow));
+  }
+
+  public List<String> getEffectiveShadow() {
+    LinkedHashSet<String> effectiveShadow = new LinkedHashSet<>(shadow);
+    effectiveShadow.addAll(autoShadow);
+    return new ArrayList<>(effectiveShadow);
   }
 
   DataCenterManagerConfigurationProto.Builder toProtobufBuilder() {
@@ -71,7 +89,12 @@ public class DataCenterManagerConfiguration {
     }
 
     builder.addAllShadowDc(shadow);
+    builder.addAllAutoShadowDc(autoShadow);
     return builder;
+  }
+
+  DataCenterManagerConfiguration copy() {
+    return fromProtobuf(toProtobufBuilder().build());
   }
 
   static DataCenterManagerConfiguration fromProtobuf(
@@ -83,6 +106,7 @@ public class DataCenterManagerConfiguration {
         configuration.getHostMap().put(entry.getSourceDc(), entry.getHostDcList());
       }
       configuration.setShadow(proto.getShadowDcList());
+      configuration.setAutoShadow(proto.getAutoShadowDcList());
     }
 
     return configuration;
@@ -93,6 +117,7 @@ public class DataCenterManagerConfiguration {
     return "DataCenterManagerConfiguration{" +
         "hostMap=" + hostMap +
         ", shadow=" + shadow +
+        ", autoShadow=" + autoShadow +
         '}';
   }
 }

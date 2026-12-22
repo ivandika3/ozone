@@ -62,11 +62,9 @@ public class PipelinePlacementDataCenterAware extends PipelinePlacementPolicy {
     this.networkTopology = nodeManager.getClusterNetworkTopologyMap();
 
     // Check the prerequisites
-    PlacementPolicyDataCenterAwareUtils.checkDataCenter(
+    this.dcLevel = PlacementPolicyDataCenterAwareUtils.getDataCenterLevel(
         networkTopology, getClass().getSimpleName());
 
-    this.dcLevel =
-        PlacementPolicyDataCenterAwareUtils.getDataCenterLevel(networkTopology);
     this.dataCenterManager = dataCenterManager;
     networkTopology.getNodes(dcLevel);
   }

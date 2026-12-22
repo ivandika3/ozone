@@ -64,6 +64,7 @@ class TestSCMDRPlacementPolicy {
     hostMap.put("dc1", Collections.singletonList("dc2"));
     when(dataCenterManager.getHostMap()).thenReturn(hostMap);
     when(dataCenterManager.getShadow()).thenReturn(Collections.emptyList());
+    when(dataCenterManager.getAutoShadow()).thenReturn(Collections.emptyList());
   }
 
   @Test
@@ -191,6 +192,37 @@ class TestSCMDRPlacementPolicy {
 
     assertThat(result.isSuccess()).isFalse();
     assertThat(result.getReason()).contains("No eligible target");
+  }
+
+  @Test
+  void pausesMappingWhenSourceDataCenterIsAutomaticallyShadowed() throws Exception {
+    when(dataCenterManager.getAutoShadow()).thenReturn(Collections.singletonList("dc1"));
+    SCMDRPlacementPolicy subject = new SCMDRPlacementPolicy(dataCenterManager,
+        new RecordingChooser(Collections.emptyList()), cluster);
+
+    SCMDRPlacementPolicy.Result result = subject.chooseTarget(
+        Collections.singletonList(datanode("/dc1/rack1")),
+        Collections.singletonList(datanode("/dc2/rack1")));
+
+    assertThat(result.isSuccess()).isFalse();
+    assertThat(result.getReason()).contains("automatically shadowed");
+  }
+
+  @Test
+  void pausesMappingWhenAnyHostDataCenterIsAutomaticallyShadowed() throws Exception {
+    Map<String, List<String>> hostMap = new HashMap<>();
+    hostMap.put("dc1", Arrays.asList("dc2", "dc3"));
+    when(dataCenterManager.getHostMap()).thenReturn(hostMap);
+    when(dataCenterManager.getAutoShadow()).thenReturn(Collections.singletonList("dc3"));
+    SCMDRPlacementPolicy subject = new SCMDRPlacementPolicy(dataCenterManager,
+        new RecordingChooser(Collections.emptyList()), cluster);
+
+    SCMDRPlacementPolicy.Result result = subject.chooseTarget(
+        Collections.singletonList(datanode("/dc1/rack1")),
+        Collections.singletonList(datanode("/dc2/rack1")));
+
+    assertThat(result.isSuccess()).isFalse();
+    assertThat(result.getReason()).contains("automatically shadowed");
   }
 
   @Test

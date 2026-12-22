@@ -98,9 +98,11 @@ public class SCMDRPlacementPolicy {
 
     Map<String, List<String>> hostMap;
     Set<String> shadowDataCenters;
+    Set<String> autoShadowDataCenters;
     try {
       hostMap = dataCenterManager.getHostMap();
       shadowDataCenters = new HashSet<>(dataCenterManager.getShadow());
+      autoShadowDataCenters = new HashSet<>(dataCenterManager.getAutoShadow());
     } catch (SCMException ex) {
       return Result.failure("DataCenterManager is not ready: " + ex.getMessage());
     }
@@ -110,6 +112,11 @@ public class SCMDRPlacementPolicy {
     if (hostDataCenters.isEmpty()) {
       return Result.failure("No host data center configured for " +
           sourceDataCenter);
+    }
+    if (autoShadowDataCenters.contains(sourceDataCenter) ||
+        hostDataCenters.stream().anyMatch(autoShadowDataCenters::contains)) {
+      return Result.failure("DR source mapping for " + sourceDataCenter +
+          " is paused because a configured data center is automatically shadowed");
     }
     Set<String> eligibleHostDataCenters = hostDataCenters.stream()
         .filter(host -> !shadowDataCenters.contains(host))
@@ -151,6 +158,23 @@ public class SCMDRPlacementPolicy {
 
     return Result.failure("No eligible target datanode found for " +
         sourceDataCenter);
+  }
+
+  /**
+   * Returns whether DR for the source data center is paused because the
+   * source data center or one of its host data centers is automatically
+   * shadowed. Returns true if the shadow state cannot be read.
+   */
+  public boolean isAutoShadowedMapping(String sourceDataCenter) {
+    if (sourceDataCenter == null || dataCenterManager == null) {
+      return false;
+    }
+    try {
+      return dataCenterManager.isAutoShadowedMapping(sourceDataCenter);
+    } catch (SCMException ex) {
+      LOG.warn("Unable to read automatic shadow state for DR source mapping {}.", sourceDataCenter, ex);
+      return true;
+    }
   }
 
   private void excludeNodesOutsideCandidates(

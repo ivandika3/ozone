@@ -77,6 +77,7 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DRReportEntryProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DRReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DRStaleReplicaProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterClearAutoShadowResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterSetHostMapResponseProto;
@@ -1937,6 +1938,10 @@ public class SCMClientProtocolServer implements
       action = SCMAction.SET_SHADOW_DATA_CENTER;
       isRead = false;
       break;
+    case CLEAR_AUTO_SHADOW:
+      action = SCMAction.CLEAR_AUTO_SHADOW_DATA_CENTER;
+      isRead = false;
+      break;
     default:
       throw new IllegalArgumentException("Unexpected DataCenter command type " + requestProto.getType());
     }
@@ -1952,12 +1957,19 @@ public class SCMClientProtocolServer implements
         responseBuilder.setSetHostMapResponse(DataCenterSetHostMapResponseProto.newBuilder());
         break;
       case GET_SHADOW:
-        responseBuilder.setGetShadowResponse(genGetShadowResponseProto(dataCenterManager.getShadow()));
+        DataCenterManager.ShadowState shadowState = dataCenterManager.getShadowState();
+        responseBuilder.setGetShadowResponse(genGetShadowResponseProto(shadowState.getManualShadow(),
+            shadowState.getAutoShadow(), shadowState.getEffectiveShadow()));
         break;
       case SET_SHADOW:
         int closedPipelineCount = dataCenterManager.setShadow(getShadow(requestProto.getSetShadowRequest()));
         responseBuilder.setSetShadowResponse(
             DataCenterSetShadowResponseProto.newBuilder().setClosedPipelineCount(closedPipelineCount));
+        break;
+      case CLEAR_AUTO_SHADOW:
+        boolean cleared = dataCenterManager.clearAutoShadow(requestProto.getClearAutoShadowRequest().getDataCenter());
+        responseBuilder.setClearAutoShadowResponse(
+            DataCenterClearAutoShadowResponseProto.newBuilder().setCleared(cleared));
         break;
       default:
         throw new IllegalStateException("Unexpected DataCenter command type " + requestProto.getType());

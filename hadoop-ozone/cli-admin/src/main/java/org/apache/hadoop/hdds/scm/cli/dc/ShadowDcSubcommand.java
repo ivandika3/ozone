@@ -30,6 +30,7 @@ import picocli.CommandLine;
         GetShadowSubcommand.class,
         AddShadowSubcommand.class,
         RemoveShadowSubcommand.class,
+        ClearAutoShadowSubcommand.class,
     })
 public class ShadowDcSubcommand implements AdminSubcommand {
 }

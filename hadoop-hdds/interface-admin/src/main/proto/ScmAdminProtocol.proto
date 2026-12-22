@@ -962,6 +962,7 @@ message DataCenterHostEntry {
 message DataCenterManagerConfigurationProto {
   repeated DataCenterHostEntry hostEntry = 1;
   repeated string shadowDc = 2;
+  repeated string autoShadowDc = 3;
 }
 
 enum DataCenterCommandType {
@@ -969,6 +970,7 @@ enum DataCenterCommandType {
   SET_HOST_MAP = 2;
   GET_SHADOW = 3;
   SET_SHADOW = 4;
+  CLEAR_AUTO_SHADOW = 5;
 }
 
 message DataCenterGetHostMapRequestProto {
@@ -990,6 +992,8 @@ message DataCenterGetShadowRequestProto {
 
 message DataCenterGetShadowResponseProto {
   repeated string shadowDc = 1;
+  repeated string autoShadowDc = 2;
+  repeated string effectiveShadowDc = 3;
 }
 
 message DataCenterSetShadowRequestProto {
@@ -1000,6 +1004,14 @@ message DataCenterSetShadowResponseProto {
   optional uint32 closedPipelineCount = 1;
 }
 
+message DataCenterClearAutoShadowRequestProto {
+  required string dataCenter = 1;
+}
+
+message DataCenterClearAutoShadowResponseProto {
+  required bool cleared = 1;
+}
+
 message DataCenterCommandRequestProto {
   required DataCenterCommandType type = 1;
 
@@ -1007,6 +1019,7 @@ message DataCenterCommandRequestProto {
   optional DataCenterSetHostMapRequestProto setHostMapRequest = 3;
   optional DataCenterGetShadowRequestProto getShadowRequest = 4;
   optional DataCenterSetShadowRequestProto setShadowRequest = 5;
+  optional DataCenterClearAutoShadowRequestProto clearAutoShadowRequest = 6;
 }
 
 message DataCenterCommandResponseProto {
@@ -1016,6 +1029,7 @@ message DataCenterCommandResponseProto {
   optional DataCenterSetHostMapResponseProto setHostMapResponse = 3;
   optional DataCenterGetShadowResponseProto getShadowResponse = 4;
   optional DataCenterSetShadowResponseProto setShadowResponse = 5;
+  optional DataCenterClearAutoShadowResponseProto clearAutoShadowResponse = 6;
 }
 
 /**

@@ -110,6 +110,8 @@ import org.apache.hadoop.hdds.scm.container.replication.ContainerReplicaPendingO
 import org.apache.hadoop.hdds.scm.container.replication.DatanodeCommandCountUpdatedHandler;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManager;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManagerEventHandler;
+import org.apache.hadoop.hdds.scm.dc.DataCenterAutoShadowConfig;
+import org.apache.hadoop.hdds.scm.dc.DataCenterAutoShadowMonitor;
 import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
@@ -320,6 +322,7 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
 
   private final ContainerBalancer containerBalancer;
   private DataCenterManager dataCenterManager;
+  private DataCenterAutoShadowMonitor dataCenterAutoShadowMonitor;
   private SCMDRReplicationManager scmDRReplicationManager;
   // MoveManager is used by ContainerBalancer to schedule container moves
   private final MoveManager moveManager;
@@ -611,10 +614,13 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
     eventQueue.addHandler(SCMEvents.NODE_ADDRESS_UPDATE,
             nodeAddressUpdateHandler);
     eventQueue.addHandler(SCMEvents.STALE_NODE, staleNodeHandler);
+    eventQueue.addHandler(SCMEvents.STALE_NODE, dataCenterAutoShadowMonitor);
     eventQueue.addHandler(SCMEvents.UNHEALTHY_TO_HEALTHY_NODE, unhealthyToHealthyNodeHandler);
     eventQueue.addHandler(SCMEvents.DEAD_NODE, deadNodeHandler);
+    eventQueue.addHandler(SCMEvents.DEAD_NODE, dataCenterAutoShadowMonitor);
     eventQueue.addHandler(SCMEvents.START_ADMIN_ON_NODE,
         datanodeStartAdminHandler);
+    eventQueue.addHandler(SCMEvents.START_ADMIN_ON_NODE, dataCenterAutoShadowMonitor);
     eventQueue.addHandler(SCMEvents.CMD_STATUS_REPORT, cmdStatusReportHandler);
     eventQueue.addHandler(SCMEvents.DR_CONTAINER_REPLICATION_REPORT,
         new SCMDRProgressReportHandler(scmDRReplicationManager));
@@ -772,6 +778,9 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
         .setRatisServer(scmHAManager.getRatisServer())
         .build();
     dataCenterManager = new DataCenterManager(this);
+    DataCenterAutoShadowConfig dataCenterAutoShadowConfig = conf.getObject(DataCenterAutoShadowConfig.class);
+    reconfigurationHandler.register(dataCenterAutoShadowConfig);
+    dataCenterAutoShadowMonitor = new DataCenterAutoShadowMonitor(this, dataCenterManager, dataCenterAutoShadowConfig);
 
     placementMetrics = SCMContainerPlacementMetrics.create();
     containerPlacementPolicy =
@@ -1761,6 +1770,10 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
 
     if (rootCARotationManager != null) {
       rootCARotationManager.stop();
+    }
+
+    if (dataCenterAutoShadowMonitor != null) {
+      dataCenterAutoShadowMonitor.shutdown();
     }
 
     try {

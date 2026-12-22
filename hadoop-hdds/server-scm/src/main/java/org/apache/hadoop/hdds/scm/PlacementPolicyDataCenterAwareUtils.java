@@ -48,7 +48,7 @@ public final class PlacementPolicyDataCenterAwareUtils {
   private PlacementPolicyDataCenterAwareUtils() {
   }
 
-  public static void checkDataCenter(NetworkTopology networkTopology, String policyName) {
+  public static void validateDataCenterTopology(NetworkTopology networkTopology, String policyName) {
     int maxLevel = networkTopology.getMaxLevel();
     if (maxLevel < MIN_DC_TOPOLOGY_LEVEL) {
       String message = String.format(
@@ -66,6 +66,14 @@ public final class PlacementPolicyDataCenterAwareUtils {
    */
   public static int getDataCenterLevel(NetworkTopology networkTopology) {
     return networkTopology.getMaxLevel() - DC_LEVEL_FROM_LEAF;
+  }
+
+  /**
+   * Validates the minimum topology depth and returns the data center level.
+   */
+  public static int getDataCenterLevel(NetworkTopology networkTopology, String policyName) {
+    validateDataCenterTopology(networkTopology, policyName);
+    return getDataCenterLevel(networkTopology);
   }
 
   public static List<String> getShadowDataCenters(DataCenterManager dataCenterManager)
