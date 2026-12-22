@@ -60,6 +60,8 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ContainerRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ContainerResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ContainersOnDecomNodeProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DatanodeAdminErrorResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DatanodeUsageInfoRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DatanodeUsageInfoResponseProto;
@@ -1390,6 +1392,14 @@ public final class StorageContainerLocationProtocolClientSideTranslatorPB
         .build();
     return submitRequest(Type.GetContainerIdExportStatus,
         builder -> builder.setGetContainerIdExportStatusRequest(request)).getGetContainerIdExportStatusResponse();
+  }
+
+  @Override
+  public DataCenterCommandResponseProto handleDataCenterCommand(
+      DataCenterCommandRequestProto requestProto) throws IOException {
+    return submitRequest(Type.DataCenterCommand,
+        builder -> builder.setDataCenterCommandRequestProto(requestProto))
+        .getDataCenterCommandResponseProto();
   }
 
   /**

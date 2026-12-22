@@ -93,6 +93,8 @@ message ScmContainerLocationRequest {
   optional GetExistingContainersInBatchRequestProto getExistingContainersInBatchRequest = 54;
   optional SubmitContainerIdExportRequestProto submitContainerIdExportRequest = 55;
   optional GetContainerIdExportStatusRequestProto getContainerIdExportStatusRequest = 56;
+
+  optional DataCenterCommandRequestProto dataCenterCommandRequestProto = 1045;
 }
 
 message ScmContainerLocationResponse {
@@ -158,6 +160,8 @@ message ScmContainerLocationResponse {
   optional SubmitContainerIdExportResponseProto submitContainerIdExportResponse = 55;
   optional GetContainerIdExportStatusResponseProto getContainerIdExportStatusResponse = 56;
 
+  optional DataCenterCommandResponseProto dataCenterCommandResponseProto = 1045;
+
   enum Status {
     OK = 1;
     CONTAINER_ALREADY_EXISTS = 2;
@@ -220,6 +224,8 @@ enum Type {
   GetExistingContainersInBatch = 50;
   SubmitContainerIdExport = 51;
   GetContainerIdExportStatus = 52;
+
+  DataCenterCommand = 1040;
 }
 
 /**
@@ -805,6 +811,69 @@ message GetContainerIdExportStatusResponseProto {
   optional ContainerID startContainerID = 12;
   optional string scmHostname = 13;
   optional string scmNodeId = 14;
+}
+
+message DataCenterHostEntry {
+  required string sourceDc = 1;
+  repeated string hostDc = 2;
+}
+
+message DataCenterManagerConfigurationProto {
+  repeated DataCenterHostEntry hostEntry = 1;
+  repeated string shadowDc = 2;
+}
+
+enum DataCenterCommandType {
+  GET_HOST_MAP = 1;
+  SET_HOST_MAP = 2;
+  GET_SHADOW = 3;
+  SET_SHADOW = 4;
+}
+
+message DataCenterGetHostMapRequestProto {
+}
+
+message DataCenterGetHostMapResponseProto {
+  repeated DataCenterHostEntry hostEntry = 1;
+}
+
+message DataCenterSetHostMapRequestProto {
+  repeated DataCenterHostEntry hostEntry = 1;
+}
+
+message DataCenterSetHostMapResponseProto {
+}
+
+message DataCenterGetShadowRequestProto {
+}
+
+message DataCenterGetShadowResponseProto {
+  repeated string shadowDc = 1;
+}
+
+message DataCenterSetShadowRequestProto {
+  repeated string shadowDc = 1;
+}
+
+message DataCenterSetShadowResponseProto {
+}
+
+message DataCenterCommandRequestProto {
+  required DataCenterCommandType type = 1;
+
+  optional DataCenterGetHostMapRequestProto getHostMapRequest = 2;
+  optional DataCenterSetHostMapRequestProto setHostMapRequest = 3;
+  optional DataCenterGetShadowRequestProto getShadowRequest = 4;
+  optional DataCenterSetShadowRequestProto setShadowRequest = 5;
+}
+
+message DataCenterCommandResponseProto {
+  required DataCenterCommandType type = 1;
+
+  optional DataCenterGetHostMapResponseProto getHostMapResponse = 2;
+  optional DataCenterSetHostMapResponseProto setHostMapResponse = 3;
+  optional DataCenterGetShadowResponseProto getShadowResponse = 4;
+  optional DataCenterSetShadowResponseProto setShadowResponse = 5;
 }
 
 /**

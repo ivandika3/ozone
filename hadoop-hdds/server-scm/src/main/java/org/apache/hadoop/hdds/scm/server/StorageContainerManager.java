@@ -101,6 +101,7 @@ import org.apache.hadoop.hdds.scm.container.replication.ContainerReplicaPendingO
 import org.apache.hadoop.hdds.scm.container.replication.DatanodeCommandCountUpdatedHandler;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManager;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManagerEventHandler;
+import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException.ResultCodes;
@@ -306,6 +307,7 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
   private final String threadNamePrefix;
 
   private final ContainerBalancer containerBalancer;
+  private final DataCenterManager dataCenterManager;
   // MoveManager is used by ContainerBalancer to schedule container moves
   private final MoveManager moveManager;
   private final ContainerExportManager containerExportManager;
@@ -477,6 +479,7 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
           (ContainerReplicaPendingOpsSubscriber) scmNodeManager);
     }
     containerBalancer = new ContainerBalancer(this);
+    dataCenterManager = new DataCenterManager(this);
 
     // Emit initial safe mode status, as now handlers are registered.
     scmSafeModeManager.start();
@@ -1934,6 +1937,11 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
   @Override
   public ContainerBalancer getContainerBalancer() {
     return containerBalancer;
+  }
+
+  @Override
+  public DataCenterManager getDataCenterManager() {
+    return dataCenterManager;
   }
 
   public MoveManager getMoveManager() {

@@ -816,6 +816,13 @@ public final class StorageContainerLocationProtocolServerSideTranslatorPB
             .setGetContainerIdExportStatusResponse(
                 getContainerIdExportStatus(request.getGetContainerIdExportStatusRequest()))
             .build();
+      case DataCenterCommand:
+        return ScmContainerLocationResponse.newBuilder()
+            .setCmdType(request.getCmdType())
+            .setStatus(Status.OK)
+            .setDataCenterCommandResponseProto(
+                impl.handleDataCenterCommand(request.getDataCenterCommandRequestProto()))
+            .build();
       default:
         throw new IllegalArgumentException(
             "Unknown command type: " + request.getCmdType());

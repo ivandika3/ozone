@@ -34,6 +34,8 @@ import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos.DeletedBlocksTransactionInfo;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos.DeletedBlocksTransactionSummary;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ContainerBalancerStatusInfoResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DecommissionScmResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainerIdExportStatusResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SafeModeRuleStatusProto;
@@ -594,4 +596,11 @@ public interface StorageContainerLocationInternalInterface extends Closeable {
    * @throws IOException if the job is unknown (for example evicted, or SCM restarted) or this is not the SCM leader
    */
   GetContainerIdExportStatusResponseProto getContainerIdExportStatus(String jobId) throws IOException;
+
+  /**
+   * Handles a DataCenter command, e.g. get or set the host map and the
+   * shadow data centers of the DataCenterManager.
+   */
+  DataCenterCommandResponseProto handleDataCenterCommand(
+      DataCenterCommandRequestProto requestProto) throws IOException;
 }

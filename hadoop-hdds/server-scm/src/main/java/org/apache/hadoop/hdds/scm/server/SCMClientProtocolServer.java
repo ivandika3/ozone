@@ -26,6 +26,10 @@ import static org.apache.hadoop.hdds.scm.ScmConfigKeys.OZONE_SCM_HANDLER_COUNT_K
 import static org.apache.hadoop.hdds.scm.ScmUtils.checkIfCertSignRequestAllowed;
 import static org.apache.hadoop.hdds.scm.ha.HASecurityUtils.createSCMRatisTLSConfig;
 import static org.apache.hadoop.hdds.scm.server.StorageContainerManager.startRpcServer;
+import static org.apache.hadoop.hdds.scm.utils.DataCenterCommandUtils.genGetHostMapResponseProto;
+import static org.apache.hadoop.hdds.scm.utils.DataCenterCommandUtils.genGetShadowResponseProto;
+import static org.apache.hadoop.hdds.scm.utils.DataCenterCommandUtils.getHostMap;
+import static org.apache.hadoop.hdds.scm.utils.DataCenterCommandUtils.getShadow;
 import static org.apache.hadoop.hdds.server.ServerUtils.getRemoteUserName;
 import static org.apache.hadoop.hdds.server.ServerUtils.updateRPCListenAddress;
 import static org.apache.hadoop.hdds.utils.HddsServerUtil.getRemoteUser;
@@ -50,6 +54,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.hadoop.fs.CommonConfigurationKeysPublic;
@@ -66,6 +71,10 @@ import org.apache.hadoop.hdds.protocol.proto.ReconfigureProtocolProtos.Reconfigu
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.StorageReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ContainerBalancerStatusInfoResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterSetHostMapResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterSetShadowResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DecommissionScmResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DecommissionScmResponseProto.Builder;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainerIdExportStatusResponseProto;
@@ -92,6 +101,7 @@ import org.apache.hadoop.hdds.scm.container.balancer.InvalidContainerBalancerCon
 import org.apache.hadoop.hdds.scm.container.common.helpers.ContainerWithPipeline;
 import org.apache.hadoop.hdds.scm.container.reconciliation.ReconciliationEligibilityHandler;
 import org.apache.hadoop.hdds.scm.container.reconciliation.ReconciliationEligibilityHandler.EligibilityResult;
+import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException.ResultCodes;
@@ -1854,6 +1864,79 @@ public class SCMClientProtocolServer implements
     } catch (IOException ex) {
       AUDIT.logWriteFailure(buildAuditMessageForFailure(action, auditMap, ex));
       throw ex;
+    }
+  }
+
+  @Override
+  public DataCenterCommandResponseProto handleDataCenterCommand(
+      DataCenterCommandRequestProto requestProto) throws IOException {
+    final DataCenterManager dataCenterManager = scm.getDataCenterManager();
+    final DataCenterCommandResponseProto.Builder responseBuilder =
+        DataCenterCommandResponseProto.newBuilder().setType(requestProto.getType());
+    final SCMAction action;
+    final boolean isRead;
+    switch (requestProto.getType()) {
+    case GET_HOST_MAP:
+      action = SCMAction.GET_DATA_CENTER_HOST_MAP;
+      isRead = true;
+      break;
+    case SET_HOST_MAP:
+      action = SCMAction.SET_DATA_CENTER_HOST_MAP;
+      isRead = false;
+      break;
+    case GET_SHADOW:
+      action = SCMAction.GET_SHADOW_DATA_CENTER;
+      isRead = true;
+      break;
+    case SET_SHADOW:
+      action = SCMAction.SET_SHADOW_DATA_CENTER;
+      isRead = false;
+      break;
+    default:
+      throw new IllegalArgumentException("Unexpected DataCenter command type " + requestProto.getType());
+    }
+
+    try {
+      getScm().checkAdminAccess(getRemoteUser(), isRead);
+      switch (requestProto.getType()) {
+      case GET_HOST_MAP:
+        responseBuilder.setGetHostMapResponse(genGetHostMapResponseProto(dataCenterManager.getHostMap()));
+        break;
+      case SET_HOST_MAP:
+        dataCenterManager.setHostMap(getHostMap(requestProto.getSetHostMapRequest()));
+        responseBuilder.setSetHostMapResponse(DataCenterSetHostMapResponseProto.newBuilder());
+        break;
+      case GET_SHADOW:
+        responseBuilder.setGetShadowResponse(genGetShadowResponseProto(dataCenterManager.getShadow()));
+        break;
+      case SET_SHADOW:
+        dataCenterManager.setShadow(getShadow(requestProto.getSetShadowRequest()));
+        responseBuilder.setSetShadowResponse(DataCenterSetShadowResponseProto.newBuilder());
+        break;
+      default:
+        throw new IllegalStateException("Unexpected DataCenter command type " + requestProto.getType());
+      }
+    } catch (TimeoutException e) {
+      logDataCenterCommandFailure(action, isRead, e);
+      throw new SCMException("Timed out handling DataCenter command " + requestProto.getType(),
+          ResultCodes.INTERNAL_ERROR);
+    } catch (IOException | RuntimeException e) {
+      logDataCenterCommandFailure(action, isRead, e);
+      throw e;
+    }
+    if (isRead) {
+      AUDIT.logReadSuccess(buildAuditMessageForSuccess(action, null));
+    } else {
+      AUDIT.logWriteSuccess(buildAuditMessageForSuccess(action, null));
+    }
+    return responseBuilder.build();
+  }
+
+  private void logDataCenterCommandFailure(SCMAction action, boolean isRead, Exception e) {
+    if (isRead) {
+      AUDIT.logReadFailure(buildAuditMessageForFailure(action, null, e));
+    } else {
+      AUDIT.logWriteFailure(buildAuditMessageForFailure(action, null, e));
     }
   }
 }
