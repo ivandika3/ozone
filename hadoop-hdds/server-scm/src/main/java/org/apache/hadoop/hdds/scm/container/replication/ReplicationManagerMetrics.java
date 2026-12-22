@@ -26,6 +26,7 @@ import java.util.Map;
 import org.apache.hadoop.hdds.client.ReplicationType;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.scm.container.ReplicationManagerReport;
+import org.apache.hadoop.hdds.scm.container.ReplicationManagerReport.PlacementState;
 import org.apache.hadoop.hdds.scm.container.SimplifiedContainerHealthStateForReporting;
 import org.apache.hadoop.metrics2.MetricsCollector;
 import org.apache.hadoop.metrics2.MetricsInfo;
@@ -103,6 +104,9 @@ public final class ReplicationManagerMetrics implements MetricsSource {
   private static final Map<SimplifiedContainerHealthStateForReporting, MetricsInfo>
       CONTAINER_HEALTH_STATE_METRICS;
 
+  // Setup metric names and descriptions for DR placement states
+  private static final Map<PlacementState, MetricsInfo> DR_PLACEMENT_STATE_METRICS;
+
   static {
     Map<LifeCycleState, MetricsInfo> lifecycleStateMetrics = new LinkedHashMap<>();
     for (LifeCycleState state : LifeCycleState.values()) {
@@ -118,6 +122,12 @@ public final class ReplicationManagerMetrics implements MetricsSource {
       containerHealthStateMetrics.put(state, Interns.info(state.getMetricName(), state.getDescription()));
     }
     CONTAINER_HEALTH_STATE_METRICS = Collections.unmodifiableMap(containerHealthStateMetrics);
+
+    Map<PlacementState, MetricsInfo> drPlacementStateMetrics = new LinkedHashMap<>();
+    for (PlacementState state : PlacementState.values()) {
+      drPlacementStateMetrics.put(state, Interns.info(state.getMetricName(), state.getDescription()));
+    }
+    DR_PLACEMENT_STATE_METRICS = Collections.unmodifiableMap(drPlacementStateMetrics);
   }
 
   @Metric("Number of replication commands sent.")
@@ -296,6 +306,12 @@ public final class ReplicationManagerMetrics implements MetricsSource {
     for (Map.Entry<SimplifiedContainerHealthStateForReporting, MetricsInfo> e :
         CONTAINER_HEALTH_STATE_METRICS.entrySet()) {
       builder.addGauge(e.getValue(), report.getStat(e.getKey()));
+    }
+    if (replicationManager.isDrPlacementMetricsEnabled()) {
+      for (Map.Entry<PlacementState, MetricsInfo> e :
+          DR_PLACEMENT_STATE_METRICS.entrySet()) {
+        builder.addGauge(e.getValue(), report.getStat(e.getKey()));
+      }
     }
 
     replicationCmdsSentTotal.snapshot(builder, all);

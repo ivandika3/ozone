@@ -18,8 +18,10 @@
 package org.apache.hadoop.hdds.scm.container.replication;
 
 import static org.apache.hadoop.hdds.HddsConfigKeys.HDDS_SCM_WAIT_TIME_AFTER_SAFE_MODE_EXIT;
+import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.NodeOperationalState.DECOMMISSIONED;
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.NodeOperationalState.DECOMMISSIONING;
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.NodeOperationalState.ENTERING_MAINTENANCE;
+import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.NodeOperationalState.IN_MAINTENANCE;
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.NodeOperationalState.IN_SERVICE;
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationFactor.THREE;
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ReplicationCommandPriority.LOW;
@@ -29,6 +31,10 @@ import static org.apache.hadoop.hdds.scm.container.replication.ReplicationTestUt
 import static org.apache.hadoop.hdds.scm.container.replication.ReplicationTestUtil.createReplicas;
 import static org.apache.hadoop.hdds.scm.container.replication.ReplicationTestUtil.createReplicasWithSameOrigin;
 import static org.apache.hadoop.hdds.scm.container.replication.ReplicationTestUtil.getNoNodesTestPlacementPolicy;
+import static org.apache.hadoop.hdds.scm.net.NetConstants.DATACENTER_SCHEMA;
+import static org.apache.hadoop.hdds.scm.net.NetConstants.LEAF_SCHEMA;
+import static org.apache.hadoop.hdds.scm.net.NetConstants.RACK_SCHEMA;
+import static org.apache.hadoop.hdds.scm.net.NetConstants.ROOT_SCHEMA;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,6 +42,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyInt;
 import static org.mockito.Mockito.anyList;
@@ -93,12 +103,16 @@ import org.apache.hadoop.hdds.scm.container.ContainerReplica;
 import org.apache.hadoop.hdds.scm.container.ReplicationManagerReport;
 import org.apache.hadoop.hdds.scm.container.SimplifiedContainerHealthStateForReporting;
 import org.apache.hadoop.hdds.scm.container.placement.algorithms.ContainerPlacementStatusDefault;
+import org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementDataRecovery;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationTestUtil.DatanodeIdCommand;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationTestUtil.NodeOperationalStateAndIndex;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.ha.SCMServiceManager;
+import org.apache.hadoop.hdds.scm.net.NetworkTopologyImpl;
+import org.apache.hadoop.hdds.scm.net.NodeSchema;
+import org.apache.hadoop.hdds.scm.net.NodeSchemaManager;
 import org.apache.hadoop.hdds.scm.node.DatanodeInfo;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
 import org.apache.hadoop.hdds.scm.node.NodeStatus;
@@ -123,6 +137,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 /**
  * Tests for the ReplicationManager.
@@ -242,6 +257,16 @@ public class TestReplicationManager {
     };
   }
 
+  private void enableDrPlacementMetrics() throws IOException {
+    if (replicationManager.getMetrics() != null) {
+      replicationManager.getMetrics().unRegister();
+    }
+    ratisPlacementPolicy = Mockito.mock(SCMContainerPlacementDataRecovery.class);
+    Mockito.when(ratisPlacementPolicy.validateContainerPlacement(anyList(),
+        anyInt())).thenReturn(new ContainerPlacementStatusDefault(2, 2, 3));
+    replicationManager = createReplicationManager();
+  }
+
   private void enableProcessAll() {
     SCMServiceManager serviceManager = new SCMServiceManager();
     serviceManager.register(replicationManager);
@@ -267,6 +292,185 @@ public class TestReplicationManager {
         .getPendingOpCount(ContainerReplicaOp.PendingOpType.ADD));
     assertEquals(0, containerReplicaPendingOps
         .getPendingOpCount(ContainerReplicaOp.PendingOpType.DELETE));
+  }
+
+  @Test
+  public void testDrPlacementStatsAbsentWhenPolicyIsNotDataRecovery() {
+    enableProcessAll();
+    RatisReplicationConfig ratisRepConfig =
+        RatisReplicationConfig.getInstance(THREE);
+    ContainerInfo container = createContainerInfo(ratisRepConfig, 1,
+        HddsProtos.LifeCycleState.CLOSED);
+    addReplicas(container, ContainerReplicaProto.State.CLOSED, 1, 2, 3);
+
+    replicationManager.processAll();
+
+    ReplicationManagerReport report = replicationManager.getContainerReport();
+    assertEquals(-1, report.getStat(
+        ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED));
+    assertEquals(-1, report.getStat(
+        ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED));
+  }
+
+  @Test
+  @SuppressWarnings("checkstyle:MethodLength")
+  public void testDrPlacementStatsClassifyEligibleContainers()
+      throws IOException {
+    enableDrPlacementMetrics();
+    NodeSchema[] schemas = new NodeSchema[]
+        {ROOT_SCHEMA, DATACENTER_SCHEMA, RACK_SCHEMA, LEAF_SCHEMA};
+    NodeSchemaManager.getInstance().init(schemas, true);
+    NetworkTopologyImpl topology =
+        new NetworkTopologyImpl(NodeSchemaManager.getInstance());
+    Mockito.when(nodeManager.getClusterNetworkTopologyMap())
+        .thenReturn(topology);
+    enableProcessAll();
+    RatisReplicationConfig ratisThree =
+        RatisReplicationConfig.getInstance(THREE);
+    RatisReplicationConfig ratisOne = RatisReplicationConfig.getInstance(
+        HddsProtos.ReplicationFactor.ONE);
+    ECReplicationConfig ec = new ECReplicationConfig(3, 2);
+
+    ContainerInfo satisfied = createContainerInfo(ratisThree, 1,
+        HddsProtos.LifeCycleState.CLOSED, 1, 100);
+    storeContainerAndReplicas(satisfied, replicas(
+        replica(topology, satisfied, "/dc1/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0),
+        replica(topology, satisfied, "/dc1/rack2", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0),
+        replica(topology, satisfied, "/dc2/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0)));
+
+    ContainerInfo unsatisfied = createContainerInfo(ratisThree, 2,
+        HddsProtos.LifeCycleState.QUASI_CLOSED, 1, 200);
+    storeContainerAndReplicas(unsatisfied, replicas(
+        replica(topology, unsatisfied, "/dc1/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.QUASI_CLOSED, 0),
+        replica(topology, unsatisfied, "/dc1/rack2", IN_SERVICE,
+            ContainerReplicaProto.State.QUASI_CLOSED, 0),
+        replica(topology, unsatisfied, "/dc1/rack3", IN_SERVICE,
+            ContainerReplicaProto.State.QUASI_CLOSED, 0)));
+
+    ContainerInfo underReplicatedButInTwoDcs = createContainerInfo(ratisThree,
+        3, HddsProtos.LifeCycleState.CLOSED, 1, 300);
+    storeContainerAndReplicas(underReplicatedButInTwoDcs,
+        replicas(
+            replica(topology, underReplicatedButInTwoDcs, "/dc1/rack1",
+                IN_SERVICE, ContainerReplicaProto.State.CLOSED, 0),
+            replica(topology, underReplicatedButInTwoDcs, "/dc2/rack1",
+                IN_SERVICE, ContainerReplicaProto.State.CLOSED, 0)));
+
+    ContainerInfo unhealthyReplicaIgnored = createContainerInfo(ratisThree, 4,
+        HddsProtos.LifeCycleState.CLOSED, 1, 400);
+    storeContainerAndReplicas(unhealthyReplicaIgnored,
+        replicas(
+            replica(topology, unhealthyReplicaIgnored, "/dc1/rack1",
+                IN_SERVICE, ContainerReplicaProto.State.CLOSED, 0),
+            replica(topology, unhealthyReplicaIgnored, "/dc1/rack2",
+                IN_SERVICE, ContainerReplicaProto.State.CLOSED, 0),
+            replica(topology, unhealthyReplicaIgnored, "/dc2/rack1",
+                IN_SERVICE, ContainerReplicaProto.State.UNHEALTHY, 0)));
+
+    ContainerInfo maintenanceReplicaCounts = createContainerInfo(ratisThree, 5,
+        HddsProtos.LifeCycleState.CLOSED, 1, 500);
+    storeContainerAndReplicas(maintenanceReplicaCounts,
+        replicas(
+            replica(topology, maintenanceReplicaCounts, "/dc1/rack1",
+                IN_SERVICE, ContainerReplicaProto.State.CLOSED, 0),
+            replica(topology, maintenanceReplicaCounts, "/dc2/rack1",
+                DECOMMISSIONING, ContainerReplicaProto.State.CLOSED, 0),
+            replica(topology, maintenanceReplicaCounts, "/dc2/rack2",
+                IN_MAINTENANCE, ContainerReplicaProto.State.CLOSED, 0),
+            replica(topology, maintenanceReplicaCounts, "/dc2/rack3",
+                ENTERING_MAINTENANCE, ContainerReplicaProto.State.CLOSED, 0)));
+
+    ContainerInfo decommissionedReplicaIgnored = createContainerInfo(
+        ratisThree, 6, HddsProtos.LifeCycleState.CLOSED, 1, 600);
+    storeContainerAndReplicas(decommissionedReplicaIgnored,
+        replicas(
+            replica(topology, decommissionedReplicaIgnored, "/dc1/rack1",
+                IN_SERVICE, ContainerReplicaProto.State.CLOSED, 0),
+            replica(topology, decommissionedReplicaIgnored, "/dc2/rack1",
+                DECOMMISSIONED, ContainerReplicaProto.State.CLOSED, 0)));
+
+    ContainerInfo wrongSequenceReplicaIgnored = createContainerInfo(ratisThree,
+        7, HddsProtos.LifeCycleState.CLOSED, 10);
+    wrongSequenceReplicaIgnored.setNumberOfKeys(1);
+    wrongSequenceReplicaIgnored.setUsedBytes(800);
+    storeContainerAndReplicas(wrongSequenceReplicaIgnored,
+        replicas(
+            replica(topology, wrongSequenceReplicaIgnored, "/dc1/rack1",
+                IN_SERVICE, ContainerReplicaProto.State.CLOSED, 10),
+            replica(topology, wrongSequenceReplicaIgnored, "/dc1/rack2",
+                IN_SERVICE, ContainerReplicaProto.State.CLOSED, 10),
+            replica(topology, wrongSequenceReplicaIgnored, "/dc2/rack1",
+                IN_SERVICE, ContainerReplicaProto.State.QUASI_CLOSED, 5)));
+
+    ContainerInfo ratisOneIgnored = createContainerInfo(ratisOne, 8,
+        HddsProtos.LifeCycleState.CLOSED, 1, 700);
+    storeContainerAndReplicas(ratisOneIgnored, replicas(
+        replica(topology, ratisOneIgnored, "/dc1/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0),
+        replica(topology, ratisOneIgnored, "/dc2/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0)));
+
+    ContainerInfo openIgnored = createContainerInfo(ratisThree, 9,
+        HddsProtos.LifeCycleState.OPEN, 1, 900);
+    storeContainerAndReplicas(openIgnored, replicas(
+        replica(topology, openIgnored, "/dc1/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.OPEN, 0),
+        replica(topology, openIgnored, "/dc2/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.OPEN, 0)));
+
+    ContainerInfo ecIgnored = createContainerInfo(ec, 10,
+        HddsProtos.LifeCycleState.CLOSED, 1, 1000);
+    storeContainerAndReplicas(ecIgnored, replicas(
+        replica(topology, ecIgnored, "/dc1/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0, 1),
+        replica(topology, ecIgnored, "/dc2/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0, 2)));
+
+    ContainerInfo emptyClosedIgnored = createContainerInfo(ratisThree, 11,
+        HddsProtos.LifeCycleState.CLOSED, 0, 0);
+    storeContainerAndReplicas(emptyClosedIgnored, Collections.emptySet());
+
+    ContainerInfo allEmptyReplicasIgnored = createContainerInfo(ratisThree, 12,
+        HddsProtos.LifeCycleState.CLOSED, 1, 1300);
+    storeContainerAndReplicas(allEmptyReplicasIgnored, replicas(
+        replica(topology, allEmptyReplicasIgnored, "/dc1/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0, 0, 0, 0),
+        replica(topology, allEmptyReplicasIgnored, "/dc2/rack1", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0, 0, 0, 0),
+        replica(topology, allEmptyReplicasIgnored, "/dc2/rack2", IN_SERVICE,
+            ContainerReplicaProto.State.CLOSED, 0, 0, 0, 0)));
+    assertTrue(containerReplicaMap.get(allEmptyReplicasIgnored.containerID())
+        .stream().allMatch(ContainerReplica::isEmpty));
+
+    ContainerInfo deletedIgnored = createContainerInfo(ratisThree, 13,
+        HddsProtos.LifeCycleState.DELETED, 1, 1200);
+    storeContainerAndReplicas(deletedIgnored, Collections.emptySet());
+
+    replicationManager.processAll();
+
+    ReplicationManagerReport report = replicationManager.getContainerReport();
+    assertEquals(3, report.getStat(
+        ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED));
+    assertEquals(4, report.getStat(
+        ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED));
+    assertEquals(900, report.getStat(
+        ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED_BYTES));
+    assertEquals(2000, report.getStat(
+        ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED_BYTES));
+    assertTrue(report.getSample(
+        ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED)
+        .containsAll(Arrays.asList(satisfied.containerID(),
+            underReplicatedButInTwoDcs.containerID(),
+            maintenanceReplicaCounts.containerID())));
+    assertEquals(Arrays.asList(wrongSequenceReplicaIgnored.containerID(),
+        decommissionedReplicaIgnored.containerID(),
+        unhealthyReplicaIgnored.containerID(), unsatisfied.containerID()),
+        report.getSample(
+            ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED));
   }
 
   @Test
@@ -700,7 +904,6 @@ public class TestReplicationManager {
     assertEquals(1, repReport.getStat(
         SimplifiedContainerHealthStateForReporting.EMPTY));
   }
-
 
   /**
    * A closed EC container with 3 closed and 2 unhealthy replicas is under
@@ -1803,6 +2006,43 @@ public class TestReplicationManager {
       Set<ContainerReplica> replicas) {
     containerReplicaMap.put(container.containerID(), replicas);
     containerInfoSet.add(container);
+  }
+
+  private Set<ContainerReplica> replicas(ContainerReplica... replicas) {
+    Set<ContainerReplica> replicaSet = new HashSet<>();
+    Collections.addAll(replicaSet, replicas);
+    return replicaSet;
+  }
+
+  private ContainerReplica replica(NetworkTopologyImpl topology,
+      ContainerInfo container, String networkLocation,
+      HddsProtos.NodeOperationalState opState,
+      ContainerReplicaProto.State replicaState, long sequenceId) {
+    return replica(topology, container, networkLocation, opState, replicaState,
+        sequenceId, 0);
+  }
+
+  private ContainerReplica replica(NetworkTopologyImpl topology,
+      ContainerInfo container, String networkLocation,
+      HddsProtos.NodeOperationalState opState,
+      ContainerReplicaProto.State replicaState, long sequenceId,
+      int replicaIndex) {
+    return replica(topology, container, networkLocation, opState, replicaState,
+        sequenceId, replicaIndex, 123L, 1234L);
+  }
+
+  @SuppressWarnings("checkstyle:ParameterNumber")
+  private ContainerReplica replica(NetworkTopologyImpl topology,
+      ContainerInfo container, String networkLocation,
+      HddsProtos.NodeOperationalState opState,
+      ContainerReplicaProto.State replicaState, long sequenceId,
+      int replicaIndex, long keyCount, long bytesUsed) {
+    DatanodeDetails datanode = MockDatanodeDetails.createDatanodeDetails(
+        DatanodeID.randomID().toString(), networkLocation);
+    topology.add(datanode);
+    return createContainerReplica(container.containerID(), replicaIndex, opState,
+        replicaState, keyCount, bytesUsed, datanode, datanode.getID(),
+        sequenceId);
   }
 
   private void mockReplicationCommandCounts(

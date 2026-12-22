@@ -61,11 +61,17 @@ public class TestReplicationManagerMetrics {
         report.increment(s);
       }
     }
+    report.initPlacementStats();
+    report.increment(ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED, 3);
+    report.increment(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED, 2);
+    report.increment(ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED_BYTES, 300);
+    report.increment(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED_BYTES, 200);
     when(replicationManager.getConfig()).thenReturn(rmConf);
     when(replicationManager.getContainerReport()).thenReturn(report);
     when(replicationManager.getContainerReplicaPendingOps())
         .thenReturn(mock(ContainerReplicaPendingOps.class));
     when(replicationManager.getQueue()).thenReturn(new ReplicationQueue());
+    when(replicationManager.isDrPlacementMetricsEnabled()).thenReturn(true);
     metrics = ReplicationManagerMetrics.create(replicationManager);
   }
 
@@ -90,6 +96,14 @@ public class TestReplicationManagerMetrics {
         SimplifiedContainerHealthStateForReporting.values()) {
       assertEquals(s.ordinal(), getGauge(s.getMetricName()));
     }
+  }
+
+  @Test
+  public void testDrPlacementMetricsPresentWhenEnabled() {
+    assertEquals(3, getGauge("DrPlacementSatisfiedContainers"));
+    assertEquals(2, getGauge("DrPlacementUnsatisfiedContainers"));
+    assertEquals(300, getGauge("DrPlacementSatisfiedBytes"));
+    assertEquals(200, getGauge("DrPlacementUnsatisfiedBytes"));
   }
 
   private long getGauge(String metricName) {

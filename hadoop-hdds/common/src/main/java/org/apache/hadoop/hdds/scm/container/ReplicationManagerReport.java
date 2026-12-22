@@ -49,11 +49,44 @@ import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
  */
 public class ReplicationManagerReport {
 
+  /**
+   * Enum representing DR placement stats. These stats are only initialized
+   * when the active placement policy supports DR placement reporting.
+   */
+  public enum PlacementState {
+    DR_PLACEMENT_SATISFIED("Containers with usable replicas in at least two "
+        + "data centers", "DrPlacementSatisfiedContainers"),
+    DR_PLACEMENT_UNSATISFIED("Containers without usable replicas in at "
+        + "least two data centers", "DrPlacementUnsatisfiedContainers"),
+    DR_PLACEMENT_SATISFIED_BYTES("Logical bytes in containers with usable "
+        + "replicas in at least two data centers",
+        "DrPlacementSatisfiedBytes"),
+    DR_PLACEMENT_UNSATISFIED_BYTES("Logical bytes in containers without "
+        + "usable replicas in at least two data centers",
+        "DrPlacementUnsatisfiedBytes");
+
+    private final String description;
+    private final String metricName;
+
+    PlacementState(String desc, String name) {
+      this.description = desc;
+      this.metricName = name;
+    }
+
+    public String getMetricName() {
+      return metricName;
+    }
+
+    public String getDescription() {
+      return description;
+    }
+  }
+
   private int sampleLimit;
   private long reportTimeStamp;
 
   private final Map<String, LongAdder> stats;
-  private final Map<String, List<ContainerID>> containerSample = new ConcurrentHashMap<>();
+  private final Map<String, List<ContainerSample>> containerSample = new ConcurrentHashMap<>();
 
   public static ReplicationManagerReport fromProtobuf(
       HddsProtos.ReplicationManagerReportProto proto) {
@@ -92,6 +125,36 @@ public class ReplicationManagerReport {
     increment(stat.toString());
   }
 
+  public void incrementAndSample(PlacementState stat, ContainerID container) {
+    incrementAndSample(stat.toString(), container);
+  }
+
+  /**
+   * Increment the stat and keep the container in the sample if it is among
+   * the sampleLimit containers with the largest sampleWeight.
+   */
+  public void incrementAndSample(PlacementState stat, ContainerID container, long sampleWeight) {
+    incrementAndSample(stat.toString(), container, sampleWeight);
+  }
+
+  public void increment(PlacementState stat, long delta) {
+    getStatAndEnsurePresent(stat.toString()).add(delta);
+  }
+
+  /**
+   * Add the DR placement stats to this report. They are only present when the
+   * active placement policy supports DR placement reporting.
+   */
+  public void initPlacementStats() {
+    for (PlacementState s : PlacementState.values()) {
+      stats.putIfAbsent(s.toString(), new LongAdder());
+    }
+  }
+
+  public boolean hasPlacementStats() {
+    return getStat(PlacementState.DR_PLACEMENT_SATISFIED) != -1;
+  }
+
   public void setComplete() {
     reportTimeStamp = System.currentTimeMillis();
   }
@@ -121,10 +184,10 @@ public class ReplicationManagerReport {
    */
   public Map<String, List<Long>> getSamples() {
     Map<String, List<Long>> result = new HashMap<>();
-    for (Map.Entry<String, List<ContainerID>> e : containerSample.entrySet()) {
+    for (Map.Entry<String, List<ContainerSample>> e : containerSample.entrySet()) {
       result.put(e.getKey(),
           e.getValue().stream()
-              .map(c -> c.getId())
+              .map(c -> c.container.getId())
               .collect(Collectors.toList()));
     }
     return result;
@@ -151,6 +214,14 @@ public class ReplicationManagerReport {
   }
 
   /**
+   * Get the stat for the given PlacementState, or -1 if the placement stats
+   * are not present in this report.
+   */
+  public long getStat(PlacementState stat) {
+    return getStat(stat.toString());
+  }
+
+  /**
    * Returns whether the report contains under-replicated containers, including combined states.
    */
   public boolean hasUnderReplicatedContainers() {
@@ -166,13 +237,17 @@ public class ReplicationManagerReport {
     return getSample(stat.name());
   }
 
+  public List<ContainerID> getSample(PlacementState stat) {
+    return getSample(stat.toString());
+  }
+
   private List<ContainerID> getSample(String stat) {
-    List<ContainerID> list = containerSample.get(stat);
+    List<ContainerSample> list = containerSample.get(stat);
     if (list == null) {
       return Collections.emptyList();
     }
     synchronized (list) {
-      return new ArrayList<>(list);
+      return list.stream().map(sample -> sample.container).collect(Collectors.toList());
     }
   }
 
@@ -194,6 +269,7 @@ public class ReplicationManagerReport {
   }
 
   protected void setStat(String stat, long value) {
+    initPlacementStatsIfNeeded(stat);
     LongAdder adder = stats.get(stat);
     if (adder == null) {
       // this is an unknown stat, so ignore it.
@@ -206,18 +282,30 @@ public class ReplicationManagerReport {
   }
 
   protected void setSample(String stat, List<ContainerID> sample) {
+    initPlacementStatsIfNeeded(stat);
     LongAdder adder = stats.get(stat);
     if (adder == null) {
       // this is an unknown stat, so ignore it.
       return;
     }
     // Now check there is not already a sample for this stat
-    List<ContainerID> existingSample = containerSample.get(stat);
+    List<ContainerSample> existingSample = containerSample.get(stat);
     if (existingSample != null) {
       throw new IllegalStateException(stat
           + " is not expected to have existing samples");
     }
-    containerSample.put(stat, sample);
+    containerSample.put(stat, sample.stream()
+        .map(container -> new ContainerSample(container, 0))
+        .collect(Collectors.toList()));
+  }
+
+  private void initPlacementStatsIfNeeded(String stat) {
+    for (PlacementState s : PlacementState.values()) {
+      if (s.toString().equals(stat)) {
+        initPlacementStats();
+        return;
+      }
+    }
   }
 
   private void increment(String stat) {
@@ -226,13 +314,41 @@ public class ReplicationManagerReport {
 
   private void incrementAndSample(String stat, ContainerID container) {
     increment(stat);
-    List<ContainerID> list = containerSample
+    List<ContainerSample> list = containerSample
         .computeIfAbsent(stat, k -> new ArrayList<>());
     synchronized (list) {
       if (list.size() < sampleLimit) {
-        list.add(container);
+        list.add(new ContainerSample(container, 0));
       }
     }
+  }
+
+  private void incrementAndSample(String stat, ContainerID container, long sampleWeight) {
+    increment(stat);
+    List<ContainerSample> list = containerSample
+        .computeIfAbsent(stat, k -> new ArrayList<>());
+    synchronized (list) {
+      ContainerSample newSample = new ContainerSample(container, sampleWeight);
+      int insertAt = 0;
+      while (insertAt < list.size() && compareByWeight(list.get(insertAt), newSample) <= 0) {
+        insertAt++;
+      }
+      if (insertAt < sampleLimit) {
+        list.add(insertAt, newSample);
+        if (list.size() > sampleLimit) {
+          list.remove(sampleLimit);
+        }
+      }
+    }
+  }
+
+  /** Orders samples by descending weight, then by ascending container ID. */
+  private static int compareByWeight(ContainerSample left, ContainerSample right) {
+    int result = Long.compare(right.sampleWeight, left.sampleWeight);
+    if (result != 0) {
+      return result;
+    }
+    return Long.compare(left.container.getId(), right.container.getId());
   }
 
   private LongAdder getStatAndEnsurePresent(String stat) {
@@ -267,16 +383,25 @@ public class ReplicationManagerReport {
           .build());
     }
 
-    for (Map.Entry<String, List<ContainerID>> e : containerSample.entrySet()) {
+    for (Map.Entry<String, List<ContainerSample>> e : containerSample.entrySet()) {
       HddsProtos.KeyContainerIDList.Builder sample
           = HddsProtos.KeyContainerIDList.newBuilder();
       sample.setKey(e.getKey());
-      for (ContainerID container : e.getValue()) {
-        sample.addContainer(container.getProtobuf());
+      for (ContainerSample container : e.getValue()) {
+        sample.addContainer(container.container.getProtobuf());
       }
       proto.addStatSample(sample.build());
     }
     return proto.build();
   }
 
+  private static final class ContainerSample {
+    private final ContainerID container;
+    private final long sampleWeight;
+
+    private ContainerSample(ContainerID container, long sampleWeight) {
+      this.container = container;
+      this.sampleWeight = sampleWeight;
+    }
+  }
 }

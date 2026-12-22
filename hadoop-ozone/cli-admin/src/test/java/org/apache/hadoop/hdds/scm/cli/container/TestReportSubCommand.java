@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.hdds.scm.cli.container;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -187,4 +188,37 @@ public class TestReportSubCommand {
     return sb.toString();
   }
 
+  @Test
+  public void testDrPlacementSectionHiddenWhenStatsAbsent() throws IOException {
+    ScmClient scmClient = mock(ScmClient.class);
+    when(scmClient.getReplicationManagerReport()).thenAnswer(invocation -> new ReplicationManagerReport(100));
+
+    cmd.execute(scmClient);
+
+    assertFalse(outContent.toString(DEFAULT_ENCODING).contains("DR Placement Summary"));
+  }
+
+  @Test
+  public void testDrPlacementSectionAndSamplesAppearWhenStatsPresent() throws IOException {
+    ScmClient scmClient = mock(ScmClient.class);
+    ReplicationManagerReport report = new ReplicationManagerReport(100);
+    report.initPlacementStats();
+    report.incrementAndSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED, ContainerID.valueOf(1));
+    report.incrementAndSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED,
+        ContainerID.valueOf(2), 25);
+    report.increment(ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED_BYTES, 100);
+    report.increment(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED_BYTES, 25);
+    when(scmClient.getReplicationManagerReport()).thenReturn(report);
+
+    cmd.execute(scmClient);
+    String output = outContent.toString(DEFAULT_ENCODING);
+
+    assertTrue(output.contains("DR Placement Summary"));
+    assertTrue(output.contains("DR_PLACEMENT_SATISFIED: 1"));
+    assertTrue(output.contains("DR_PLACEMENT_UNSATISFIED: 1"));
+    assertTrue(output.contains("DR_PLACEMENT_SATISFIED_BYTES: 100"));
+    assertTrue(output.contains("DR_PLACEMENT_UNSATISFIED_BYTES: 25"));
+    assertTrue(output.contains("First 100 DR_PLACEMENT_SATISFIED containers:"));
+    assertTrue(output.contains("Largest 100 DR_PLACEMENT_UNSATISFIED containers:"));
+  }
 }
