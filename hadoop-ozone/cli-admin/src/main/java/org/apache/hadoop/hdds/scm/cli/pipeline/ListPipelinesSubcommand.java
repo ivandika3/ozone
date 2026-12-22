@@ -50,6 +50,12 @@ public class ListPipelinesSubcommand extends ScmSubcommand {
   private String state;
 
   @CommandLine.Option(
+      names = {"--dr-enabled-only"},
+      arity = "0",
+      description = "List only DR enabled pipelines.")
+  private boolean drEnabledOnly;
+
+  @CommandLine.Option(
       names = {"--json"},
       defaultValue = "false",
       description = "Format output as JSON")
@@ -66,6 +72,9 @@ public class ListPipelinesSubcommand extends ScmSubcommand {
     if (!Strings.isNullOrEmpty(state)) {
       stream = stream.filter(p -> p.getPipelineState().toString()
           .compareToIgnoreCase(state) == 0);
+    }
+    if (drEnabledOnly) {
+      stream = stream.filter(Pipeline::isDrEnabled);
     }
 
     if (json) {

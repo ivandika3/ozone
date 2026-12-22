@@ -45,11 +45,17 @@ public class ClosePipelineSubcommand extends ScmSubcommand {
   @CommandLine.Mixin
   private final FilterPipelineOptions filterOptions = new FilterPipelineOptions();
 
+  @CommandLine.Option(
+      names = {"--dr-enabled"},
+      arity = "0",
+      description = "With --all, select DR-enabled pipelines instead of non-DR pipelines.")
+  private Boolean drEnabled;
+
   @Override
   public void execute(ScmClient scmClient) throws IOException {
     if (!Strings.isNullOrEmpty(closeOption.pipelineId)) {
-      if (filterOptions.getReplicationFilter().isPresent()) {
-        throw new IllegalArgumentException("Replication filters can only be used with --all");
+      if (filterOptions.getReplicationFilter().isPresent() || drEnabled != null) {
+        throw new IllegalArgumentException("Pipeline filters can only be used with --all");
       }
       scmClient.closePipeline(HddsProtos.PipelineID.newBuilder().setId(closeOption.pipelineId).build());
     } else if (closeOption.closeAll) {
@@ -57,16 +63,18 @@ public class ClosePipelineSubcommand extends ScmSubcommand {
 
       List<Pipeline> pipelineList = new ArrayList<>();
       Predicate<? super Pipeline> predicate = replicationFilter.orElse(null);
+      boolean closeDrEnabled = Boolean.TRUE.equals(drEnabled);
       List<Pipeline> pipelines = scmClient.listPipelines();
       if (predicate == null) {
         for (Pipeline pipeline : pipelines) {
-          if (pipeline.getPipelineState() != Pipeline.PipelineState.CLOSED) {
+          if (pipeline.getPipelineState() != Pipeline.PipelineState.CLOSED
+              && pipeline.isDrEnabled() == closeDrEnabled) {
             pipelineList.add(pipeline);
           }
         }
       } else {
         for (Pipeline pipeline : pipelines) {
-          boolean filterPassed = predicate.test(pipeline);
+          boolean filterPassed = predicate.test(pipeline) && pipeline.isDrEnabled() == closeDrEnabled;
           if (pipeline.getPipelineState() != Pipeline.PipelineState.CLOSED && filterPassed) {
             pipelineList.add(pipeline);
           }
