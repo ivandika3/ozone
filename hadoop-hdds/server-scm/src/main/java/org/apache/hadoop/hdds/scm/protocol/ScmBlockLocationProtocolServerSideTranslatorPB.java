@@ -228,7 +228,8 @@ public final class ScmBlockLocationProtocolServerSideTranslatorPB
             request.getOwner(),
             ExcludeList.getFromProtoBuf(request.getExcludeList()),
             request.getClient(),
-            request.hasCallerContext() ? CallerContext.getFromProtoBuf(request.getCallerContext()) : null);
+            request.hasCallerContext() ? CallerContext.getFromProtoBuf(request.getCallerContext()) : null,
+            request.getDrEnabled());
 
     AllocateScmBlockResponseProto.Builder builder =
         AllocateScmBlockResponseProto.newBuilder();

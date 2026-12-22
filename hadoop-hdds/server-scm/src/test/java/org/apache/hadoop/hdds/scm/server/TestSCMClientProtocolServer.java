@@ -23,9 +23,11 @@ import static org.apache.hadoop.ozone.upgrade.UpgradeFinalization.Status.ALREADY
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -64,6 +66,7 @@ import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerManagerImpl;
 import org.apache.hadoop.hdds.scm.container.ContainerNotFoundException;
 import org.apache.hadoop.hdds.scm.container.SimplifiedContainerHealthStateForReporting;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.export.ContainerExportManager;
 import org.apache.hadoop.hdds.scm.container.export.ExportJob;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
@@ -454,6 +457,60 @@ public class TestSCMClientProtocolServer {
       List<Long> expectedIds = Arrays.asList(5L, 10L, 100L);
       assertEquals(ids.size(), new HashSet<>(ids).size());
       assertEquals(expectedIds, ids);
+    } finally {
+      scmServer.stop();
+    }
+  }
+
+  @Test
+  public void testSetDRFeatureFlagChecksWriteAccessAndDelegates() throws Exception {
+    StorageContainerManager mockScm = mockStorageContainerManager();
+    SCMDRReplicationManager drManager = mock(SCMDRReplicationManager.class);
+    when(mockScm.getScmDRReplicationManager()).thenReturn(drManager);
+    when(drManager.isEnabled()).thenReturn(true);
+    SCMClientProtocolServer scmServer = new SCMClientProtocolServer(new OzoneConfiguration(),
+        mockScm, mock(ReconfigurationHandler.class));
+    try {
+      assertTrue(scmServer.setDRFeatureFlag(true).getEnabled());
+      verify(mockScm).checkAdminAccess(any(), eq(false));
+      verify(drManager).setDrEnabled(true);
+    } finally {
+      scmServer.stop();
+    }
+  }
+
+  @Test
+  public void testDRAdminCommandsAreDeniedWithoutAdminAccess() throws Exception {
+    StorageContainerManager mockScm = mockStorageContainerManager();
+    SCMDRReplicationManager drManager = mock(SCMDRReplicationManager.class);
+    when(mockScm.getScmDRReplicationManager()).thenReturn(drManager);
+    doThrow(new AccessControlException("Access denied")).when(mockScm).checkAdminAccess(any(), anyBoolean());
+    SCMClientProtocolServer scmServer = new SCMClientProtocolServer(new OzoneConfiguration(),
+        mockScm, mock(ReconfigurationHandler.class));
+    try {
+      assertThrows(AccessControlException.class, () -> scmServer.setDRFeatureFlag(true));
+      assertThrows(AccessControlException.class, () -> scmServer.getDRAssignment(1L));
+      assertThrows(AccessControlException.class, () -> scmServer.listDRAssignments(0L, 10));
+      assertThrows(AccessControlException.class, () -> scmServer.getDRReport(1L));
+      verify(drManager, never()).setDrEnabled(anyBoolean());
+      verify(drManager, never()).getAssignment(anyLong());
+    } finally {
+      scmServer.stop();
+    }
+  }
+
+  @Test
+  public void testGetDRAssignmentChecksReadAccess() throws Exception {
+    StorageContainerManager mockScm = mockStorageContainerManager();
+    SCMDRReplicationManager drManager = mock(SCMDRReplicationManager.class);
+    when(mockScm.getScmDRReplicationManager()).thenReturn(drManager);
+    SCMClientProtocolServer scmServer = new SCMClientProtocolServer(new OzoneConfiguration(),
+        mockScm, mock(ReconfigurationHandler.class));
+    try {
+      assertFalse(scmServer.getDRAssignment(1L).getFound());
+      verify(mockScm).checkAdminAccess(any(), eq(true));
+      assertThrows(IOException.class, () -> scmServer.listDRAssignments(-1L, 10));
+      assertThrows(IOException.class, () -> scmServer.listDRAssignments(0L, 0));
     } finally {
       scmServer.stop();
     }

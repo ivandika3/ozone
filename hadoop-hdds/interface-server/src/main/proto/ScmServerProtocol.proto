@@ -169,6 +169,9 @@ message AllocateScmBlockRequestProto {
   optional string client = 9;
 
   optional CallerContextProto callerContext = 100;
+  // Whether the client prefers a DR-enabled container. SCM honours it only
+  // when cluster DR is enabled and the replication is RATIS/THREE.
+  optional bool drEnabled = 1002 [default = false];
 }
 
 /**

@@ -24,6 +24,7 @@ import static org.apache.hadoop.ozone.OzoneConsts.MB;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -70,6 +71,7 @@ import org.apache.hadoop.hdds.scm.block.DeletedBlockLogImpl;
 import org.apache.hadoop.hdds.scm.block.SCMBlockDeletingService;
 import org.apache.hadoop.hdds.scm.container.common.helpers.AllocatedBlock;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.placement.metrics.SCMPerformanceMetrics;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
@@ -99,6 +101,7 @@ import org.apache.hadoop.ozone.container.common.SCMTestUtils;
 import org.apache.hadoop.security.AccessControlException;
 import org.apache.hadoop.security.UserGroupInformation;
 import org.apache.ozone.test.GenericTestUtils.LogCapturer;
+import org.apache.ozone.test.HddsWhiteboxTestUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -135,7 +138,8 @@ public class TestSCMBlockProtocolServer {
     @Override
     public AllocatedBlock allocateBlock(long size,
         ReplicationConfig replicationConfig, String owner,
-        ExcludeList excludeList, CallerContext callerContext) throws IOException, TimeoutException {
+        ExcludeList excludeList, CallerContext callerContext, boolean drEnabled)
+        throws IOException, TimeoutException {
       List<DatanodeDetails> nodes = new ArrayList<>(datanodes);
       Collections.shuffle(nodes);
       Pipeline pipeline;
@@ -150,6 +154,7 @@ public class TestSCMBlockProtocolServer {
           .setId(PipelineID.randomId())
           .setState(PipelineState.OPEN)
           .setReplicationConfig(replicationConfig)
+          .setDrEnabled(drEnabled)
           .setNodes(nodes.subList(0, 3))
           .build();
 
@@ -255,6 +260,39 @@ public class TestSCMBlockProtocolServer {
     for (Map.Entry<String, String> entry : EDGE_NODES.entrySet()) {
       assertRackOrder(entry.getValue(),
           server.sortDatanodes(datanodes, entry.getKey()));
+    }
+  }
+
+  @Test
+  void drPreferenceIsIgnoredWhenClusterDrIsDisabled() throws IOException {
+    assertFalse(scm.getScmDRReplicationManager().isEnabled());
+    List<AllocatedBlock> blocks = server.allocateBlock(128 * MB, 1,
+        RatisReplicationConfig.getInstance(ReplicationFactor.THREE), "o", new ExcludeList(), null, null, true);
+    assertEquals(1, blocks.size());
+    assertFalse(blocks.get(0).getPipeline().isDrEnabled());
+  }
+
+  @Test
+  void drPreferenceIsUsedWhenClusterDrIsEnabled() throws IOException {
+    SCMDRReplicationManager drManager = scm.getScmDRReplicationManager();
+    HddsWhiteboxTestUtils.setInternalState(drManager, "drEnabled", true);
+    try {
+      List<AllocatedBlock> blocks = server.allocateBlock(128 * MB, 1,
+          RatisReplicationConfig.getInstance(ReplicationFactor.THREE), "o", new ExcludeList(), null, null, true);
+      assertEquals(1, blocks.size());
+      assertTrue(blocks.get(0).getPipeline().isDrEnabled());
+
+      blocks = server.allocateBlock(128 * MB, 1,
+          RatisReplicationConfig.getInstance(ReplicationFactor.THREE), "o", new ExcludeList(), null, null, false);
+      assertFalse(blocks.get(0).getPipeline().isDrEnabled());
+
+      // DR allocations only support RATIS/THREE.
+      assertThatThrownBy(() -> server.allocateBlock(128 * MB, 1,
+          RatisReplicationConfig.getInstance(ReplicationFactor.ONE), "o", new ExcludeList(), null, null, true))
+          .isInstanceOf(IOException.class)
+          .hasMessageContaining("RATIS/THREE");
+    } finally {
+      HddsWhiteboxTestUtils.setInternalState(drManager, "drEnabled", false);
     }
   }
 

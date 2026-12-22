@@ -28,6 +28,7 @@ import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.conf.ConfigurationSource;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationUtils;
 import org.apache.hadoop.hdds.scm.pipeline.WritableECContainerProvider.WritableECContainerProviderConfig;
 import org.apache.hadoop.hdds.scm.server.StorageContainerManager;
 
@@ -73,15 +74,26 @@ public class WritableContainerFactory {
       ReplicationConfig repConfig, String owner, ExcludeList excludeList,
       CallerContext callerContext)
       throws IOException {
+    return getContainer(size, repConfig, owner, excludeList, callerContext, false);
+  }
+
+  /**
+   * Returns a container of the given effective DR eligibility,
+   * which the caller resolves against the SCM cluster DR flag.
+   * DR-enabled allocation requires RATIS/THREE.
+   */
+  public ContainerInfo getContainer(long size, ReplicationConfig repConfig, String owner, ExcludeList excludeList,
+      CallerContext callerContext, boolean drEnabled) throws IOException {
+    SCMDRReplicationUtils.validateReplicationConfig(repConfig, drEnabled);
     switch (repConfig.getReplicationType()) {
     case STAND_ALONE:
       return standaloneProvider
-          .getContainer(size, repConfig, owner, excludeList, callerContext);
+          .getContainer(size, repConfig, owner, excludeList, callerContext, drEnabled);
     case RATIS:
-      return ratisProvider.getContainer(size, repConfig, owner, excludeList, callerContext);
+      return ratisProvider.getContainer(size, repConfig, owner, excludeList, callerContext, drEnabled);
     case EC:
       return ecProvider.getContainer(size, (ECReplicationConfig)repConfig,
-          owner, excludeList, callerContext);
+          owner, excludeList, callerContext, drEnabled);
     default:
       throw new IOException(repConfig.getReplicationType()
           + " is an invalid replication type");

@@ -177,7 +177,7 @@ public final class ScmBlockLocationProtocolClientSideTranslatorPB
       long size, int num,
       ReplicationConfig replicationConfig,
       String owner, ExcludeList excludeList,
-      String clientMachine, CallerContext callerContext
+      String clientMachine, CallerContext callerContext, boolean drEnabled
   ) throws IOException {
     Preconditions.checkArgument(size > 0, "block size must be greater than 0");
 
@@ -195,6 +195,10 @@ public final class ScmBlockLocationProtocolClientSideTranslatorPB
 
     if (callerContext != null) {
       requestBuilder.setCallerContext(callerContext.getProtoBuf());
+    }
+
+    if (drEnabled) {
+      requestBuilder.setDrEnabled(true);
     }
 
     switch (replicationConfig.getReplicationType()) {

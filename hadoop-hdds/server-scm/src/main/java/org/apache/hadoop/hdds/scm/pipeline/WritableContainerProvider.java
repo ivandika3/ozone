@@ -22,6 +22,7 @@ import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationUtils;
 
 /**
  * Interface used by the WritableContainerFactory to obtain a writable container
@@ -63,6 +64,19 @@ public interface WritableContainerProvider<T extends ReplicationConfig> {
       String owner, ExcludeList excludeList, CallerContext callerContext)
       throws IOException {
     return getContainer(size, repConfig, owner, excludeList);
+  }
+
+  /**
+   * Same as {@link #getContainer(long, ReplicationConfig, String, ExcludeList, CallerContext)}
+   * but selecting a container of the given DR eligibility.
+   * Only the providers supporting DR override this method.
+   *
+   * @param drEnabled true to select a DR-enabled container, false to select a non-DR container
+   */
+  default ContainerInfo getContainer(long size, T repConfig, String owner, ExcludeList excludeList,
+      CallerContext callerContext, boolean drEnabled) throws IOException {
+    SCMDRReplicationUtils.validateReplicationConfig(repConfig, drEnabled);
+    return getContainer(size, repConfig, owner, excludeList, callerContext);
   }
 
 }

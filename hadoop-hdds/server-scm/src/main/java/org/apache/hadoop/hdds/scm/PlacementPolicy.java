@@ -31,6 +31,14 @@ import org.apache.hadoop.hdds.scm.container.ContainerReplica;
  */
 public interface PlacementPolicy {
 
+  /**
+   * Returns whether this placement policy can satisfy the replica placement
+   * requirements used by cross-DC DR.
+   */
+  default boolean supportDR() {
+    return false;
+  }
+
   default List<DatanodeDetails> chooseDatanodes(
           List<DatanodeDetails> excludedNodes,
           List<DatanodeDetails> favoredNodes, int nodesRequired,
@@ -58,6 +66,35 @@ public interface PlacementPolicy {
           List<DatanodeDetails> favoredNodes,
           int nodesRequired, long metadataSizeRequired,
           long dataSizeRequired) throws IOException;
+
+  /**
+   * Same as {@link #chooseDatanodes(List, List, int, long, long)}, choosing
+   * the datanodes of a pipeline of the requested DR class.
+   *
+   * @param drEnabled whether to apply the pipeline-count limits of the
+   *                  DR-enabled pipelines instead of the non-DR pipelines
+   */
+  default List<DatanodeDetails> chooseDatanodes(List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, int nodesRequired, long metadataSizeRequired, long dataSizeRequired,
+      boolean drEnabled) throws IOException {
+    return chooseDatanodes(Collections.emptyList(), excludedNodes, favoredNodes, nodesRequired,
+        metadataSizeRequired, dataSizeRequired, drEnabled);
+  }
+
+  /**
+   * Same as {@link #chooseDatanodes(List, List, List, int, long, long)}, choosing
+   * the datanodes of a pipeline of the requested DR class.
+   * Only pipeline placement policies count pipelines per DR class.
+   *
+   * @param drEnabled whether to apply the pipeline-count limits of the
+   *                  DR-enabled pipelines instead of the non-DR pipelines
+   */
+  default List<DatanodeDetails> chooseDatanodes(List<DatanodeDetails> usedNodes,
+      List<DatanodeDetails> excludedNodes, List<DatanodeDetails> favoredNodes, int nodesRequired,
+      long metadataSizeRequired, long dataSizeRequired, boolean drEnabled) throws IOException {
+    return chooseDatanodes(usedNodes, excludedNodes, favoredNodes, nodesRequired, metadataSizeRequired,
+        dataSizeRequired);
+  }
 
   /**
    * Given a list of datanode and the number of replicas required, return

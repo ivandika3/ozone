@@ -240,6 +240,12 @@ public class PipelineManagerImpl implements PipelineManager {
   public Pipeline createPipeline(ReplicationConfig replicationConfig,
       List<DatanodeDetails> excludedNodes, List<DatanodeDetails> favoredNodes)
       throws IOException {
+    return createPipeline(replicationConfig, excludedNodes, favoredNodes, false);
+  }
+
+  @Override
+  public Pipeline createPipeline(ReplicationConfig replicationConfig, List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, boolean drEnabled) throws IOException {
     checkIfPipelineCreationIsAllowed(replicationConfig);
 
     acquireWriteLock();
@@ -248,7 +254,7 @@ public class PipelineManagerImpl implements PipelineManager {
     try (Scope ignored = span.makeCurrent()) {
       try {
         pipeline = pipelineFactory.create(replicationConfig,
-            excludedNodes, favoredNodes);
+            excludedNodes, favoredNodes, drEnabled);
       } catch (IOException e) {
         metrics.incNumPipelineCreationFailed();
         throw e;

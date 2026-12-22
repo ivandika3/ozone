@@ -19,6 +19,7 @@ package org.apache.hadoop.hdds.scm.node;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
+import jakarta.annotation.Nullable;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -45,6 +46,7 @@ import org.apache.hadoop.hdds.scm.container.ContainerID;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerManager;
 import org.apache.hadoop.hdds.scm.container.ContainerNotFoundException;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManager;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.node.states.NodeNotFoundException;
@@ -255,6 +257,16 @@ public class NodeDecommissionManager {
   public NodeDecommissionManager(OzoneConfiguration config, NodeManager nm, ContainerManager cm,
              SCMContext scmContext,
              EventPublisher eventQueue, ReplicationManager rm) {
+    this(config, nm, cm, scmContext, eventQueue, rm, null);
+  }
+
+  /**
+   * @param drReplicationManager if not null, the admin workflow of a datanode
+   *     also waits for the DR replication depending on the datanode.
+   */
+  public NodeDecommissionManager(OzoneConfiguration config, NodeManager nm, ContainerManager cm,
+      SCMContext scmContext, EventPublisher eventQueue, ReplicationManager rm,
+      @Nullable SCMDRReplicationManager drReplicationManager) {
     this.nodeManager = nm;
     this.containerManager = cm;
     this.scmContext = scmContext;
@@ -279,7 +291,7 @@ public class NodeDecommissionManager {
         TimeUnit.MILLISECONDS);
 
     monitor = new DatanodeAdminMonitorImpl(config, eventQueue, nodeManager,
-        rm);
+        rm, drReplicationManager);
     this.metrics = NodeDecommissionMetrics.create();
     monitor.setMetrics(this.metrics);
     executor.scheduleAtFixedRate(monitor, monitorIntervalMs, monitorIntervalMs,

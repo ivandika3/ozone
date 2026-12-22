@@ -143,6 +143,10 @@ message Pipeline {
 
     optional DatanodeIDProto leaderDatanodeID = 101;
     optional DatanodeIDProto suggestedLeaderDatanodeID = 102;
+
+    // Datanodes hosting a hidden DR replica of the containers of a read pipeline.
+    repeated DatanodeDetailsProto drMembers = 1100;
+    optional bool drEnabled = 1101 [default = false];
 }
 
 message KeyValue {
@@ -274,6 +278,7 @@ message ContainerInfoProto {
     required ReplicationType replicationType  = 11;
     optional ECReplicationConfig ecReplicationConfig = 12;
     optional bool suppressed = 13;
+    optional bool drEnabled = 1100 [default = false];
 }
 
 message ContainerWithPipeline {
@@ -537,6 +542,10 @@ message ContainerBalancerConfigurationProto {
     optional int64 moveReplicationTimeout = 20;
     optional string includeContainers = 21;
     optional bool includeNonStandardContainers = 22;
+}
+
+message SCMDRReplicationConfigurationProto {
+    optional bool enabled = 1 [default = false];
 }
 
 message TransferLeadershipRequestProto {

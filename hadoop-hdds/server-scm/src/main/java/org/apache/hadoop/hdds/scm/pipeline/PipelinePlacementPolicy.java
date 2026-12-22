@@ -24,6 +24,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.conf.ConfigurationSource;
 import org.apache.hadoop.hdds.protocol.DatanodeDetails;
@@ -90,9 +91,25 @@ public class PipelinePlacementPolicy extends SCMCommonPlacementPolicy {
   /** @return the number of non-closed factor THREE pipelines with the given type in the given datanode. */
   static int currentPipelineCount(NodeManager nodeManager, PipelineStateManager stateManager,
       DatanodeDetails datanodeDetails, ReplicationType type) {
-    final ReplicationConfig threeFactor = ReplicationConfig.fromProtoTypeAndFactor(type, ReplicationFactor.THREE);
     // Safe to cast collection's size to int
-    return (int) nodeManager.getPipelines(datanodeDetails).stream()
+    return (int) currentPipelines(nodeManager, stateManager, datanodeDetails, type).count();
+  }
+
+  /**
+   * @return the number of non-closed factor THREE pipelines with the given type and DR class in the given datanode.
+   *         The DR-enabled and the non-DR pipelines are limited independently.
+   */
+  static int currentPipelineCount(NodeManager nodeManager, PipelineStateManager stateManager,
+      DatanodeDetails datanodeDetails, ReplicationType type, boolean drEnabled) {
+    return (int) currentPipelines(nodeManager, stateManager, datanodeDetails, type)
+        .filter(p -> p.isDrEnabled() == drEnabled)
+        .count();
+  }
+
+  private static Stream<Pipeline> currentPipelines(NodeManager nodeManager, PipelineStateManager stateManager,
+      DatanodeDetails datanodeDetails, ReplicationType type) {
+    final ReplicationConfig threeFactor = ReplicationConfig.fromProtoTypeAndFactor(type, ReplicationFactor.THREE);
+    return nodeManager.getPipelines(datanodeDetails).stream()
         .map(id -> {
           try {
             return stateManager.getPipeline(id);
@@ -102,15 +119,19 @@ public class PipelinePlacementPolicy extends SCMCommonPlacementPolicy {
             return null;
           }
         })
-        .filter(p -> p != null && p.getReplicationConfig().equals(threeFactor) && !p.isClosed())
-        .count();
+        .filter(p -> p != null && p.getReplicationConfig().equals(threeFactor) && !p.isClosed());
   }
 
-  /** Filter the given datanodes within its pipeline limit. */
+  /** Filter the given datanodes within its non-DR pipeline limit. */
   List<DatanodeDetails> filterPipelineLimit(Iterable<DatanodeDetails> datanodes) {
+    return filterPipelineLimit(datanodes, false);
+  }
+
+  /** Filter the given datanodes within its pipeline limit of the given DR class. */
+  List<DatanodeDetails> filterPipelineLimit(Iterable<DatanodeDetails> datanodes, boolean drEnabled) {
     final SortedList<DatanodeDetails> sorted = new SortedList<>(DatanodeDetails.class);
     for (DatanodeDetails d : datanodes) {
-      final int count = currentPipelineCount(nodeManager, stateManager, d, replicationType);
+      final int count = currentPipelineCount(nodeManager, stateManager, d, replicationType, drEnabled);
       if (count < nodeManager.pipelineLimit(d, replicationType)) {
         sorted.add(d, count);
       }
@@ -148,6 +169,15 @@ public class PipelinePlacementPolicy extends SCMCommonPlacementPolicy {
       List<DatanodeDetails> usedNodes, int nodesRequired,
       long metadataSizeRequired, long dataSizeRequired)
       throws SCMException {
+    return filterViableNodes(excludedNodes, usedNodes, nodesRequired, metadataSizeRequired, dataSizeRequired, false);
+  }
+
+  /**
+   * Same as {@link #filterViableNodes(List, List, int, long, long)},
+   * applying the pipeline limit of the given DR class.
+   */
+  List<DatanodeDetails> filterViableNodes(List<DatanodeDetails> excludedNodes, List<DatanodeDetails> usedNodes,
+      int nodesRequired, long metadataSizeRequired, long dataSizeRequired, boolean drEnabled) throws SCMException {
     // get nodes in HEALTHY state
     List<DatanodeDetails> healthyNodes =
         nodeManager.getNodes(NodeStatus.inServiceHealthy());
@@ -185,7 +215,7 @@ public class PipelinePlacementPolicy extends SCMCommonPlacementPolicy {
     // filter nodes that meet the size and pipeline engagement criteria.
     // Pipeline placement doesn't take node space left into account.
     // Sort the DNs by pipeline load.
-    final List<DatanodeDetails> healthyList = filterPipelineLimit(healthyNodes);
+    final List<DatanodeDetails> healthyList = filterPipelineLimit(healthyNodes, drEnabled);
 
     if (healthyList.size() < nodesRequired) {
       if (LOG.isDebugEnabled()) {
@@ -246,6 +276,7 @@ public class PipelinePlacementPolicy extends SCMCommonPlacementPolicy {
    * @param nodesRequired - number of datanodes required.
    * @param dataSizeRequired - size required for the container.
    * @param metadataSizeRequired - size required for Ratis metadata.
+   * @param drEnabled - whether to apply the pipeline limit of the DR-enabled pipelines.
    * @return a list of chosen datanodeDetails
    * @throws SCMException when chosen nodes are not enough in numbers
    */
@@ -253,12 +284,12 @@ public class PipelinePlacementPolicy extends SCMCommonPlacementPolicy {
   protected List<DatanodeDetails> chooseDatanodesInternal(
           List<DatanodeDetails> usedNodes, List<DatanodeDetails> excludedNodes,
           List<DatanodeDetails> favoredNodes,
-          int nodesRequired, long metadataSizeRequired, long dataSizeRequired)
+          int nodesRequired, long metadataSizeRequired, long dataSizeRequired, boolean drEnabled)
       throws SCMException {
     // Get a list of viable nodes based on criteria
     // and make sure excludedNodes are excluded from list.
     List<DatanodeDetails> healthyNodes = filterViableNodes(excludedNodes,
-        usedNodes, nodesRequired, metadataSizeRequired, dataSizeRequired);
+        usedNodes, nodesRequired, metadataSizeRequired, dataSizeRequired, drEnabled);
 
     // Randomly picks nodes when all nodes are equal or factor is ONE.
     // This happens when network topology is absent or

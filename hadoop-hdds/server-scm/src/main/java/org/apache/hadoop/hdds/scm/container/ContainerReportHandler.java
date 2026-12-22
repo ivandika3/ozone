@@ -20,11 +20,13 @@ package org.apache.hadoop.hdds.scm.container;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.apache.hadoop.hdds.conf.OzoneConfiguration;
 import org.apache.hadoop.hdds.protocol.DatanodeDetails;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReplicaProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReportsProto;
 import org.apache.hadoop.hdds.scm.ScmConfig;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.report.ContainerReportValidator;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
@@ -61,7 +63,12 @@ public class ContainerReportHandler extends AbstractContainerReportHandler
                                 final ContainerManager containerManager,
                                 final SCMContext scmContext,
                                 OzoneConfiguration conf) {
-    super(nodeManager, containerManager, scmContext);
+    this(nodeManager, containerManager, scmContext, conf, null);
+  }
+
+  public ContainerReportHandler(NodeManager nodeManager, ContainerManager containerManager, SCMContext scmContext,
+      OzoneConfiguration conf, SCMDRReplicationManager drReplicationManager) {
+    super(nodeManager, containerManager, scmContext, drReplicationManager);
 
     if (conf != null) {
       ScmConfig scmConfig = conf.getObject(ScmConfig.class);
@@ -172,6 +179,22 @@ public class ContainerReportHandler extends AbstractContainerReportHandler
             // unexpected containers.
           }
 
+          if (hasInvalidDrMetadata(replica)) {
+            getLogger().error("Ignoring the replica with DR metadata while DR is not enabled: {}",
+                getDetailsForLogging(container, replica, datanodeDetails));
+            if (getDrReplicationManager() != null) {
+              getDrReplicationManager().removeDrReplicaReport(datanodeDetails, replica.getContainerID());
+            }
+            continue;
+          }
+          // Reported stale DR replicas are handled by the DR replication manager.
+          // A DR replica missing from a full report is not detected here.
+          if (preProcessDrReplica(datanodeDetails, container, replica)) {
+            // The DR replica is still managed by the DR replication manager
+            // and must not be visible to normal container management.
+            continue;
+          }
+
           boolean alreadyInDn = expectedContainersInDatanode.remove(cid);
           if (!alreadyInDn) {
             // This is a new Container not in the nodeManager -> dn map yet
@@ -184,12 +207,19 @@ public class ContainerReportHandler extends AbstractContainerReportHandler
                   .validate(container, datanodeDetails, replica)) {
             processSingleReplica(datanodeDetails, container,
                     replica, publisher);
+            if (container != null) {
+              postProcessDrReplica(replica, cid);
+            }
           }
         }
         // Anything left in expectedContainersInDatanode was not in the full
         // report, so it is now missing on the DN. We need to remove it from the
         // list
         processMissingReplicas(datanodeDetails, expectedContainersInDatanode);
+        if (getDrReplicationManager() != null) {
+          getDrReplicationManager().removeMissingDrReplicaReports(datanodeDetails,
+              replicas.stream().map(ContainerReplicaProto::getContainerID).collect(Collectors.toSet()));
+        }
         getContainerManager().notifyContainerReportProcessing(true, true);
         if (reportFromDatanode.isRegister()) {
           publisher.fireEvent(SCMEvents.CONTAINER_REGISTRATION_REPORT,

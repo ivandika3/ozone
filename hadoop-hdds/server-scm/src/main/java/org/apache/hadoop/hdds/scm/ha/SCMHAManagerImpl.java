@@ -461,6 +461,12 @@ public class SCMHAManagerImpl implements SCMHAManager {
         metadataStore.getDeletedBlocksTXTable(), metadataStore.getStatefulServiceConfigTable());
     scm.getStatefulServiceStateManager().reinitialize(
         metadataStore.getStatefulServiceConfigTable());
+    if (scm.getScmDRReplicationManager() != null) {
+      scm.getScmDRReplicationManager().reinitialize(
+          SCMDBDefinition.DR_ASSIGNMENTS.getTable(metadataStore.getStore()),
+          SCMDBDefinition.DR_PROGRESS.getTable(metadataStore.getStore()),
+          SCMDBDefinition.DR_STALE_REPLICA_CLEANUPS.getTable(metadataStore.getStore()));
+    }
     if (OzoneSecurityUtil.isSecurityEnabled(conf)) {
       if (scm.getRootCertificateServer() != null) {
         scm.getRootCertificateServer().reinitialize(metadataStore);

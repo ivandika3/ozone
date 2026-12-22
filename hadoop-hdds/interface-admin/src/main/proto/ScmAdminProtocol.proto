@@ -95,6 +95,10 @@ message ScmContainerLocationRequest {
   optional GetContainerIdExportStatusRequestProto getContainerIdExportStatusRequest = 56;
 
   optional DataCenterCommandRequestProto dataCenterCommandRequestProto = 1045;
+  optional GetDRReportRequestProto getDRReportRequest = 1051;
+  optional GetDRAssignmentRequestProto getDRAssignmentRequest = 1052;
+  optional SetDRFeatureFlagRequestProto setDRFeatureFlagRequest = 1053;
+  optional ListDRAssignmentsRequestProto listDRAssignmentsRequest = 1054;
 }
 
 message ScmContainerLocationResponse {
@@ -161,6 +165,10 @@ message ScmContainerLocationResponse {
   optional GetContainerIdExportStatusResponseProto getContainerIdExportStatusResponse = 56;
 
   optional DataCenterCommandResponseProto dataCenterCommandResponseProto = 1045;
+  optional GetDRReportResponseProto getDRReportResponse = 1051;
+  optional GetDRAssignmentResponseProto getDRAssignmentResponse = 1052;
+  optional SetDRFeatureFlagResponseProto setDRFeatureFlagResponse = 1053;
+  optional ListDRAssignmentsResponseProto listDRAssignmentsResponse = 1054;
 
   enum Status {
     OK = 1;
@@ -226,6 +234,10 @@ enum Type {
   GetContainerIdExportStatus = 52;
 
   DataCenterCommand = 1040;
+  GetDRReport = 1046;
+  GetDRAssignment = 1047;
+  SetDRFeatureFlag = 1048;
+  ListDRAssignments = 1049;
 }
 
 /**
@@ -564,6 +576,135 @@ message ReplicationManagerReportRequestProto {
 
 message ReplicationManagerReportResponseProto {
   required ReplicationManagerReportProto report = 1;
+}
+
+message GetDRReportRequestProto {
+  optional string traceID = 1;
+  optional uint32 topN = 2 [default = 10];
+  optional string filter = 3 [default = "active"];
+  repeated string lifecycleStates = 4;
+  optional int64 containerID = 5;
+  optional uint32 staleReplicaLimit = 6 [default = 10];
+  optional uint32 sampleLimit = 7 [default = 10];
+}
+
+message DRReportEntryProto {
+  required int64 containerID = 1;
+  required int64 rpoLagMillis = 2;
+  required uint64 durableBlockCommitSequenceId = 3;
+  required uint64 sourceBlockCommitSequenceId = 4;
+  required string rpoState = 5;
+  optional int64 oldestUnrecoveredPutBlockTime = 6;
+  optional int64 lastProgressReportTime = 7;
+  optional string failureCode = 8;
+  optional string target = 9;
+  optional string targetDataCenter = 10;
+  optional string activeSource = 11;
+  optional string message = 12;
+  optional string lifecycleState = 13;
+  optional int64 assignmentEpoch = 14;
+  optional int64 stateEnterTime = 15;
+}
+
+message DRStaleReplicaProto {
+  required int64 containerID = 1;
+  required string datanodeUuid = 2;
+  optional string datanode = 3;
+  optional string state = 4;
+  optional uint64 sourceBlockCommitSequenceId = 5;
+  optional uint64 durableBlockCommitSequenceId = 6;
+  optional string diagnostic = 7;
+  optional int64 assignmentEpoch = 8;
+  optional int64 observedTime = 9;
+}
+
+message DRReportProto {
+  required bool enabled = 1;
+  required int64 maxRpoLagMillis = 2;
+  required int32 warningCount = 3;
+  required int32 criticalCount = 4;
+  required int32 protectedOpenContainerCount = 5;
+  required int32 promotionPendingCount = 6;
+  required int32 deletionPendingCount = 7;
+  repeated DRReportEntryProto topLaggingContainers = 8;
+  optional int32 openCount = 9 [default = 0];
+  optional int32 closedCatchingUpCount = 10 [default = 0];
+  optional int32 promotingCount = 11 [default = 0];
+  optional int32 promotedCount = 12 [default = 0];
+  optional int32 staleDrReplicaCount = 13 [default = 0];
+  repeated DRStaleReplicaProto staleDrReplicas = 14;
+  optional int32 fallbackCopyPendingCount = 15 [default = 0];
+  repeated DRReportEntryProto warningContainerSample = 16;
+  repeated DRReportEntryProto criticalContainerSample = 17;
+  optional int32 drPipelineLimit = 18 [default = 0];
+  optional int64 drPipelineCount = 19 [default = 0];
+}
+
+message GetDRReportResponseProto {
+  required DRReportProto report = 1;
+  optional int64 containerID = 2;
+}
+
+message SetDRFeatureFlagRequestProto {
+  optional string traceID = 1;
+  required bool enabled = 2;
+}
+
+message SetDRFeatureFlagResponseProto {
+  required bool enabled = 1;
+}
+
+message GetDRAssignmentRequestProto {
+  optional string traceID = 1;
+  required int64 containerID = 2;
+}
+
+message DRAssignmentProto {
+  required int64 containerID = 1;
+  required int64 assignmentEpoch = 2;
+  repeated DatanodeDetailsProto sourceDns = 3;
+  optional DatanodeDetailsProto targetDn = 4;
+  optional string sourceDataCenter = 5;
+  optional string targetDataCenter = 6;
+  optional uint64 sourceBlockCommitSequenceId = 7;
+  optional string lifecycleState = 8;
+  optional int64 createdTime = 9;
+  optional int64 stateEnterTime = 10;
+  optional string previousState = 11;
+  optional int64 previousStateEnterTime = 12;
+  optional int64 updatedTime = 13;
+  optional uint32 reassignmentCount = 14 [default = 0];
+}
+
+message DRProgressCheckpointProto {
+  required int64 containerID = 1;
+  required int64 assignmentEpoch = 2;
+  optional string targetDatanodeUuid = 3;
+  optional uint64 durableBlockCommitSequenceId = 4;
+  optional uint64 sourceBlockCommitSequenceId = 5;
+  optional int64 oldestUnrecoveredPutBlockTime = 6;
+  optional int64 lastReportReceivedTime = 7;
+  optional int64 checkpointTime = 8;
+  optional int64 lastDurableUpdateTime = 9;
+  optional string status = 10;
+  optional string failureCode = 11;
+  optional string failureMessage = 12;
+}
+
+message GetDRAssignmentResponseProto {
+  required bool found = 1;
+  optional DRAssignmentProto assignment = 2;
+  optional DRProgressCheckpointProto progressCheckpoint = 3;
+}
+
+message ListDRAssignmentsRequestProto {
+  optional string traceID = 1;
+  optional int64 startContainerID = 2 [default = 0];
+  optional int32 count = 3 [default = 20];
+}
+
+message ListDRAssignmentsResponseProto {
+  repeated GetDRAssignmentResponseProto assignments = 1;
 }
 
 message GetFailedDeletedBlocksTxnRequestProto {

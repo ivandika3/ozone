@@ -28,6 +28,7 @@ import org.apache.hadoop.hdds.scm.PipelineRequestInformation;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerManager;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationUtils;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.net.NetworkTopology;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
@@ -81,6 +82,13 @@ public class WritableRatisContainerProvider
       ReplicationConfig repConfig, String owner, ExcludeList excludeList,
       CallerContext callerContext)
       throws IOException {
+    return getContainer(size, repConfig, owner, excludeList, callerContext, false);
+  }
+
+  @Override
+  public ContainerInfo getContainer(long size, ReplicationConfig repConfig, String owner, ExcludeList excludeList,
+      CallerContext callerContext, boolean drEnabled) throws IOException {
+    SCMDRReplicationUtils.validateReplicationConfig(repConfig, drEnabled);
     /*
       Here is the high level logic.
 
@@ -111,7 +119,7 @@ public class WritableRatisContainerProvider
             .setNetworkLocation(networkLocation).build();
 
     ContainerInfo containerInfo =
-        getContainer(repConfig, owner, excludeList, req);
+        getContainer(repConfig, owner, excludeList, req, drEnabled);
     if (containerInfo != null) {
       return containerInfo;
     }
@@ -119,7 +127,8 @@ public class WritableRatisContainerProvider
     try {
       // TODO: #CLUTIL Remove creation logic when all replication types
       //  and factors are handled by pipeline creator
-      Pipeline pipeline = pipelineManager.createPipeline(repConfig);
+      Pipeline pipeline = drEnabled ? pipelineManager.createPipeline(repConfig, true)
+          : pipelineManager.createPipeline(repConfig);
 
       // wait until pipeline is ready
       pipelineManager.waitPipelineReady(pipeline.getId(), 0);
@@ -131,7 +140,7 @@ public class WritableRatisContainerProvider
               repConfig, se);
       List<Pipeline> allocatedPipelines = findPipelinesByState(repConfig,
               excludeList,
-              Pipeline.PipelineState.ALLOCATED);
+              Pipeline.PipelineState.ALLOCATED, drEnabled);
       if (!allocatedPipelines.isEmpty()) {
         List<PipelineID> allocatedPipelineIDs =
                 allocatedPipelines.stream()
@@ -163,7 +172,7 @@ public class WritableRatisContainerProvider
 
     // If Exception occurred or successful creation of pipeline do one
     // final try to fetch pipelines.
-    containerInfo = getContainer(repConfig, owner, excludeList, req);
+    containerInfo = getContainer(repConfig, owner, excludeList, req, drEnabled);
     if (containerInfo != null) {
       return containerInfo;
     }
@@ -183,14 +192,14 @@ public class WritableRatisContainerProvider
 
   @Nullable
   private ContainerInfo getContainer(ReplicationConfig repConfig, String owner,
-      ExcludeList excludeList, PipelineRequestInformation req) {
+      ExcludeList excludeList, PipelineRequestInformation req, boolean drEnabled) {
     // Acquire pipeline manager lock, to avoid any updates to pipeline
     // while allocate container happens. This is to avoid scenario like
     // mentioned in HDDS-5655.
     pipelineManager.acquireReadLock();
     try {
       List<Pipeline> availablePipelines = findPipelinesByState(repConfig,
-          excludeList, Pipeline.PipelineState.OPEN);
+          excludeList, Pipeline.PipelineState.OPEN, drEnabled);
       return selectContainer(availablePipelines, req, owner, excludeList);
     } finally {
       pipelineManager.releaseReadLock();
@@ -200,14 +209,19 @@ public class WritableRatisContainerProvider
   private List<Pipeline> findPipelinesByState(
           final ReplicationConfig repConfig,
           final ExcludeList excludeList,
-          final Pipeline.PipelineState pipelineState) {
+          final Pipeline.PipelineState pipelineState, boolean drEnabled) {
+    // Only the pipelines of the requested DR class are eligible.
     List<Pipeline> pipelines = pipelineManager.getPipelines(repConfig,
             pipelineState, excludeList.getDatanodes(),
-            excludeList.getPipelineIds());
+            excludeList.getPipelineIds()).stream()
+        .filter(p -> p.isDrEnabled() == drEnabled)
+        .collect(Collectors.toList());
     if (pipelines.isEmpty() && !excludeList.isEmpty()) {
       // if no pipelines can be found, try finding pipeline without
       // exclusion
-      pipelines = pipelineManager.getPipelines(repConfig, pipelineState);
+      pipelines = pipelineManager.getPipelines(repConfig, pipelineState).stream()
+          .filter(p -> p.isDrEnabled() == drEnabled)
+          .collect(Collectors.toList());
     }
     return pipelines;
   }

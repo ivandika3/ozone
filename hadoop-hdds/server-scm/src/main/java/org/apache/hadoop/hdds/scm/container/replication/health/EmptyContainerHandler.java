@@ -142,7 +142,7 @@ public class EmptyContainerHandler extends AbstractCheck {
    * @param replicas Set of ContainerReplica
    * @return true if the container is considered empty, false otherwise
    */
-  private boolean isContainerEmptyAndClosed(final ContainerInfo container,
+  public static boolean isContainerEmptyAndClosed(final ContainerInfo container,
       final Set<ContainerReplica> replicas) {
     return container.getState() == HddsProtos.LifeCycleState.CLOSED &&
         !replicas.isEmpty() &&

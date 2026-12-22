@@ -144,17 +144,27 @@ public abstract class NCopyPipelineProvider<C extends ReplicatedReplicationConfi
    * Then, send {@link CreatePipelineCommand} to each datanode.
    */
   Pipeline createPipeline(C replicationConfig, List<DatanodeDetails> dns) throws NotLeaderException {
+    return createPipeline(replicationConfig, dns, false);
+  }
+
+  /**
+   * Same as {@link #createPipeline(ReplicatedReplicationConfig, List)}
+   * with the given DR eligibility.
+   */
+  Pipeline createPipeline(C replicationConfig, List<DatanodeDetails> dns, boolean drEnabled)
+      throws NotLeaderException {
     DatanodeDetails suggestedLeader = leaderChoosePolicy.chooseLeader(dns);
 
     Pipeline pipeline = newPipelineBuilder(replicationConfig, dns)
         .setId(PipelineID.randomId())
         .setSuggestedLeaderId(suggestedLeader != null ? suggestedLeader.getID() : null)
+        .setDrEnabled(drEnabled)
         .build();
 
     // Send command to datanodes to create pipeline
     final ReplicationFactor factor = replicationConfig.getReplicationFactor();
     final CreatePipelineCommand createCommand = new CreatePipelineCommand(
-        pipeline.getId(), pipeline.getType(), factor, dns, suggestedLeader);
+        pipeline.getId(), pipeline.getType(), factor, dns, suggestedLeader, drEnabled);
     createCommand.setTerm(scmContext.getTermOfLeader());
 
     dns.forEach(node -> {
@@ -173,11 +183,20 @@ public abstract class NCopyPipelineProvider<C extends ReplicatedReplicationConfi
    */
   protected List<DatanodeDetails> excludeNodesReachedLimit(List<DatanodeDetails> healthyNodes,
       List<DatanodeDetails> excludedNodes) {
+    return excludeNodesReachedLimit(healthyNodes, excludedNodes, false);
+  }
+
+  /**
+   * Same as {@link #excludeNodesReachedLimit(List, List)}, counting only the pipelines of the given DR class.
+   */
+  protected List<DatanodeDetails> excludeNodesReachedLimit(List<DatanodeDetails> healthyNodes,
+      List<DatanodeDetails> excludedNodes, boolean drEnabled) {
     final NodeManager nodeManager = getNodeManager();
     final PipelineStateManager stateManager = getPipelineStateManager();
     excludedNodes = excludedNodes.isEmpty() ? null : excludedNodes;
     for (DatanodeDetails d : healthyNodes) {
-      final int count = PipelinePlacementPolicy.currentPipelineCount(nodeManager, stateManager, d, replicationType);
+      final int count = PipelinePlacementPolicy.currentPipelineCount(nodeManager, stateManager, d, replicationType,
+          drEnabled);
       if (count >= nodeManager.pipelineLimit(d, replicationType)) {
         if (excludedNodes == null) {
           excludedNodes = new ArrayList<>();
@@ -212,8 +231,13 @@ public abstract class NCopyPipelineProvider<C extends ReplicatedReplicationConfi
 
   protected List<DatanodeDetails> chooseDatanodes(List<DatanodeDetails> excludedNodes,
       List<DatanodeDetails> favoredNodes, int requiredNode) throws IOException {
+    return chooseDatanodes(excludedNodes, favoredNodes, requiredNode, false);
+  }
+
+  protected List<DatanodeDetails> chooseDatanodes(List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, int requiredNode, boolean drEnabled) throws IOException {
     return placementPolicy.chooseDatanodes(excludedNodes, favoredNodes, requiredNode, minRatisVolumeSizeBytes,
-        containerSizeBytes);
+        containerSizeBytes, drEnabled);
   }
 
   /**

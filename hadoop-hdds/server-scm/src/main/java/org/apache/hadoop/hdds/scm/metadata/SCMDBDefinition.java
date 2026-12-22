@@ -26,6 +26,9 @@ import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.container.ContainerID;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.common.helpers.MoveDataNodePair;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRProgressCheckpoint;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationAssignment;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRStaleReplicaCleanup;
 import org.apache.hadoop.hdds.scm.ha.SequenceIdType;
 import org.apache.hadoop.hdds.scm.pipeline.Pipeline;
 import org.apache.hadoop.hdds.scm.pipeline.PipelineID;
@@ -98,6 +101,34 @@ public class SCMDBDefinition extends DBDefinition.WithMap {
           ContainerID.getCodec(),
           MoveDataNodePair.getCodec());
 
+  public static final DBColumnFamilyDefinition<ContainerID, SCMDRReplicationAssignment>
+      DR_ASSIGNMENTS =
+      new DBColumnFamilyDefinition<>(
+          "scmDrAssignments",
+          ContainerID.getCodec(),
+          SCMDRReplicationAssignment.getCodec());
+
+  public static final DBColumnFamilyDefinition<ContainerID, SCMDRProgressCheckpoint>
+      DR_PROGRESS =
+      new DBColumnFamilyDefinition<>(
+          "scmDrProgress",
+          ContainerID.getCodec(),
+          SCMDRProgressCheckpoint.getCodec());
+
+  /**
+   * Retryable cleanup work for stale DR replicas. This is intentionally
+   * separate from current assignments and progress checkpoints because cleanup
+   * rows are keyed by container, stale datanode, and stale assignment epoch;
+   * they can outlive the current assignment and more than one row can exist for
+   * a container after repeated reassignments.
+   */
+  public static final DBColumnFamilyDefinition<String, SCMDRStaleReplicaCleanup>
+      DR_STALE_REPLICA_CLEANUPS =
+      new DBColumnFamilyDefinition<>(
+          "scmDrStaleReplicaCleanups",
+          StringCodec.get(),
+          SCMDRStaleReplicaCleanup.getCodec());
+
   /**
    * Stores miscellaneous SCM metadata, including upgrade finalization status
    * and metadata layout version.
@@ -119,6 +150,9 @@ public class SCMDBDefinition extends DBDefinition.WithMap {
       COLUMN_FAMILIES = DBColumnFamilyDefinition.newUnmodifiableMap(
           CONTAINERS,
           DELETED_BLOCKS,
+          DR_ASSIGNMENTS,
+          DR_PROGRESS,
+          DR_STALE_REPLICA_CLEANUPS,
           META,
           MOVE,
           PIPELINES,

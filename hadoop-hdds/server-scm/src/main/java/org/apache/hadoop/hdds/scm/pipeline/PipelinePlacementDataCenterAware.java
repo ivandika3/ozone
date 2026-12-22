@@ -79,6 +79,7 @@ public class PipelinePlacementDataCenterAware extends PipelinePlacementPolicy {
    * @param nodesRequired        - number of datanodes required.
    * @param metadataSizeRequired - size required for Ratis metadata.
    * @param dataSizeRequired     - size required for the container.
+   * @param drEnabled            - whether to apply the pipeline limit of the DR-enabled pipelines.
    * @return a list of chosen datanodeDetails
    * @throws SCMException when chosen nodes are not enough in numbers
    */
@@ -86,10 +87,10 @@ public class PipelinePlacementDataCenterAware extends PipelinePlacementPolicy {
   protected List<DatanodeDetails> chooseDatanodesInternal(
       List<DatanodeDetails> usedNodes, List<DatanodeDetails> excludedNodes,
       List<DatanodeDetails> favoredNodes,
-      int nodesRequired, long metadataSizeRequired, long dataSizeRequired)
+      int nodesRequired, long metadataSizeRequired, long dataSizeRequired, boolean drEnabled)
       throws SCMException {
     List<DatanodeDetails> healthyNodes = filterViableNodes(excludedNodes,
-        usedNodes, nodesRequired, metadataSizeRequired, dataSizeRequired);
+        usedNodes, nodesRequired, metadataSizeRequired, dataSizeRequired, drEnabled);
     List<DatanodeDetails> result = null;
     List<String> shadowDcs =
         PlacementPolicyDataCenterAwareUtils.getShadowDataCenters(

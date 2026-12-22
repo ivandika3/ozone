@@ -20,6 +20,7 @@ package org.apache.hadoop.hdds.scm.pipeline;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.NavigableSet;
 import java.util.Set;
@@ -43,6 +44,23 @@ public interface PipelineManager extends Closeable, PipelineManagerMXBean {
                           List<DatanodeDetails> excludedNodes,
                           List<DatanodeDetails> favoredNodes)
       throws IOException;
+
+  /**
+   * Creates and registers a pipeline of the given DR eligibility.
+   *
+   * @param drEnabled whether the pipeline is DR-enabled
+   */
+  default Pipeline createPipeline(ReplicationConfig replicationConfig, boolean drEnabled) throws IOException {
+    return createPipeline(replicationConfig, Collections.emptyList(), Collections.emptyList(), drEnabled);
+  }
+
+  /**
+   * Creates and registers a pipeline with the requested placement and DR eligibility.
+   *
+   * @param drEnabled whether the pipeline is DR-enabled
+   */
+  Pipeline createPipeline(ReplicationConfig replicationConfig, List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, boolean drEnabled) throws IOException;
 
   Pipeline buildECPipeline(ReplicationConfig replicationConfig,
                            List<DatanodeDetails> excludedNodes,

@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.hdds.scm.container.replication;
 
+import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -30,6 +31,7 @@ import org.apache.hadoop.hdds.scm.PlacementPolicy;
 import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.pipeline.InsufficientDatanodesException;
 import org.slf4j.Logger;
@@ -45,9 +47,16 @@ public class QuasiClosedStuckUnderReplicationHandler implements UnhealthyReplica
   private final ReplicationManager replicationManager;
   private final long currentContainerSize;
   private final ReplicationManagerMetrics metrics;
+  private final SCMDRReplicationManager drReplicationManager;
 
   public QuasiClosedStuckUnderReplicationHandler(final PlacementPolicy placementPolicy,
       final ConfigurationSource conf, final ReplicationManager replicationManager) {
+    this(placementPolicy, conf, replicationManager, null);
+  }
+
+  public QuasiClosedStuckUnderReplicationHandler(PlacementPolicy placementPolicy, ConfigurationSource conf,
+      ReplicationManager replicationManager, @Nullable SCMDRReplicationManager drReplicationManager) {
+    this.drReplicationManager = drReplicationManager;
     this.placementPolicy = placementPolicy;
     this.currentContainerSize = (long) conf.getStorageSize(ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE,
         ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE_DEFAULT, StorageUnit.BYTES);
@@ -161,6 +170,9 @@ public class QuasiClosedStuckUnderReplicationHandler implements UnhealthyReplica
 
     List<DatanodeDetails> excluded = excludedAndUsedNodes.getExcludedNodes();
     List<DatanodeDetails> used = excludedAndUsedNodes.getUsedNodes();
+    if (drReplicationManager != null) {
+      drReplicationManager.addNormalReplicationTargetExclusions(containerInfo, excluded);
+    }
 
     LOG.debug("UsedList: {}, size {}. ExcludeList: {}, size: {}. ",
         used, used.size(), excluded, excluded.size());

@@ -18,6 +18,7 @@
 package org.apache.hadoop.hdds.scm.container.replication;
 
 import com.google.common.collect.ImmutableList;
+import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.HashSet;
@@ -36,6 +37,7 @@ import org.apache.hadoop.hdds.scm.PlacementPolicy;
 import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.node.states.NodeNotFoundException;
 import org.apache.hadoop.hdds.scm.pipeline.InsufficientDatanodesException;
@@ -56,10 +58,17 @@ public class RatisUnderReplicationHandler
   private final long currentContainerSize;
   private final ReplicationManager replicationManager;
   private final ReplicationManagerMetrics metrics;
+  private final SCMDRReplicationManager drReplicationManager;
 
   public RatisUnderReplicationHandler(final PlacementPolicy placementPolicy,
       final ConfigurationSource conf,
       final ReplicationManager replicationManager) {
+    this(placementPolicy, conf, replicationManager, null);
+  }
+
+  public RatisUnderReplicationHandler(PlacementPolicy placementPolicy, ConfigurationSource conf,
+      ReplicationManager replicationManager, @Nullable SCMDRReplicationManager drReplicationManager) {
+    this.drReplicationManager = drReplicationManager;
     this.placementPolicy = placementPolicy;
     this.currentContainerSize = (long) conf
         .getStorageSize(ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE,
@@ -232,6 +241,9 @@ public class RatisUnderReplicationHandler
     ReplicationManagerUtil.ExcludedAndUsedNodes excludedAndUsedNodes =
         ReplicationManagerUtil.getExcludedAndUsedNodes(container, allReplicas, Collections.emptySet(), pendingOps,
             replicationManager);
+    if (drReplicationManager != null) {
+      drReplicationManager.addNormalReplicationTargetExclusions(container, excludedAndUsedNodes.getExcludedNodes());
+    }
 
     CommandTargetOverloadedException firstException = null;
     int numCommandsSent = 0;
@@ -290,13 +302,17 @@ public class RatisUnderReplicationHandler
               }
             });
 
-    if (deleteCandidate != null) {
+    if (deleteCandidate == null) {
+      LOG.info("Unable to find a replica to remove for container {} with " +
+          "replicas {}", containerInfo, replicas);
+    } else if (drReplicationManager != null &&
+        !drReplicationManager.canDeleteReplica(containerInfo, deleteCandidate.getDatanodeDetails(), true)) {
+      LOG.info("Skipping delete of replica {} for container {} because of an active DR assignment",
+          deleteCandidate, containerInfo);
+    } else {
       replicationManager.sendDeleteCommand(containerInfo,
           deleteCandidate.getReplicaIndex(),
           deleteCandidate.getDatanodeDetails(), true);
-    } else {
-      LOG.info("Unable to find a replica to remove for container {} with " +
-          "replicas {}", containerInfo, replicas);
     }
   }
 
@@ -456,6 +472,9 @@ public class RatisUnderReplicationHandler
 
     List<DatanodeDetails> excluded = excludedAndUsedNodes.getExcludedNodes();
     List<DatanodeDetails> used = excludedAndUsedNodes.getUsedNodes();
+    if (drReplicationManager != null) {
+      drReplicationManager.addNormalReplicationTargetExclusions(replicaCount.getContainer(), excluded);
+    }
 
     LOG.debug("UsedList: {}, size {}. ExcludeList: {}, size: {}. ",
         used, used.size(), excluded, excluded.size());

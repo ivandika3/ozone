@@ -70,6 +70,7 @@ import org.apache.ratis.util.UncheckedAutoCloseable;
 public final class ScmInvokerCodeGenerator {
   static final String DIR = "hadoop-hdds/server-scm/src/main/java/org/apache/hadoop/hdds/scm/ha/invoker/";
   static final int LINE_LENGTH = 120;
+  static final int MAX_METHODS_FOR_METHOD_LENGTH = 20;
 
   static final DeclaredMethod INVOKE_LOCAL = new DeclaredMethod("invokeLocal",
       new Class[]{String.class, Object[].class},
@@ -538,7 +539,9 @@ public final class ScmInvokerCodeGenerator {
 
   void printInvokeMethod(DeclaredMethod method) {
     println();
-    println("@SuppressWarnings(\"unchecked\")");
+    // The switch of a large API exceeds the method length limit of checkstyle.
+    println(getMethods(false, null).size() > MAX_METHODS_FOR_METHOD_LENGTH
+        ? "@SuppressWarnings({\"unchecked\", \"checkstyle:MethodLength\"})" : "@SuppressWarnings(\"unchecked\")");
     println("@Override");
     printf(method.getSignature());
     try (UncheckedAutoCloseable ignored = printScope()) {

@@ -86,6 +86,10 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainerWithPipelineRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainersOnDecomNodeRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainersOnDecomNodeResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRAssignmentRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRAssignmentResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRReportRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRReportResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDeletedBlocksTxnSummaryRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDeletedBlocksTxnSummaryResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetExistContainerWithPipelinesInBatchRequestProto;
@@ -97,6 +101,8 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetSafeModeRuleStatusesRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetSafeModeRuleStatusesResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.InSafeModeRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ListDRAssignmentsRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ListDRAssignmentsResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ListPipelineRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ListPipelineResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.NodeQueryRequestProto;
@@ -123,6 +129,8 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ScmContainerLocationRequest;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ScmContainerLocationRequest.Builder;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ScmContainerLocationResponse;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SetDRFeatureFlagRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SetDRFeatureFlagResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SingleNodeQueryRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SingleNodeQueryResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.StartContainerBalancerRequestProto;
@@ -173,6 +181,7 @@ public final class StorageContainerLocationProtocolClientSideTranslatorPB
    * RpcController is not used and hence is set to null.
    */
   private static final RpcController NULL_RPC_CONTROLLER = null;
+  private static final int MAX_DR_ADMIN_RESULT_LIMIT = 1000;
 
   private final StorageContainerLocationProtocolPB rpcProxy;
   private final SCMContainerLocationFailoverProxyProvider fpp;
@@ -1400,6 +1409,76 @@ public final class StorageContainerLocationProtocolClientSideTranslatorPB
     return submitRequest(Type.DataCenterCommand,
         builder -> builder.setDataCenterCommandRequestProto(requestProto))
         .getDataCenterCommandResponseProto();
+  }
+
+  @Override
+  public GetDRReportResponseProto getDRReport(int topN, int staleReplicaLimit, int sampleLimit, String filter,
+      List<String> lifecycleStates) throws IOException {
+    validateDRAdminResultLimit("Top N", topN, 0);
+    validateDRAdminResultLimit("Stale replica limit", staleReplicaLimit, 0);
+    validateDRAdminResultLimit("Sample limit", sampleLimit, 0);
+    GetDRReportRequestProto request = GetDRReportRequestProto.newBuilder()
+        .setTraceID(TracingUtil.exportCurrentSpan())
+        .setTopN(topN)
+        .setStaleReplicaLimit(staleReplicaLimit)
+        .setSampleLimit(sampleLimit)
+        .setFilter(filter)
+        .addAllLifecycleStates(lifecycleStates)
+        .build();
+    return submitRequest(Type.GetDRReport, builder -> builder.setGetDRReportRequest(request))
+        .getGetDRReportResponse();
+  }
+
+  @Override
+  public GetDRReportResponseProto getDRReport(long containerID) throws IOException {
+    GetDRReportRequestProto request = GetDRReportRequestProto.newBuilder()
+        .setTraceID(TracingUtil.exportCurrentSpan())
+        .setContainerID(containerID)
+        .build();
+    GetDRReportResponseProto response = submitRequest(Type.GetDRReport,
+        builder -> builder.setGetDRReportRequest(request)).getGetDRReportResponse();
+    if (!response.hasContainerID() || response.getContainerID() != containerID) {
+      throw new IOException("SCM did not return an individual DR report for container " + containerID);
+    }
+    return response;
+  }
+
+  @Override
+  public GetDRAssignmentResponseProto getDRAssignment(long containerID) throws IOException {
+    GetDRAssignmentRequestProto request = GetDRAssignmentRequestProto.newBuilder()
+        .setTraceID(TracingUtil.exportCurrentSpan())
+        .setContainerID(containerID)
+        .build();
+    return submitRequest(Type.GetDRAssignment, builder -> builder.setGetDRAssignmentRequest(request))
+        .getGetDRAssignmentResponse();
+  }
+
+  @Override
+  public ListDRAssignmentsResponseProto listDRAssignments(long startContainerID, int count) throws IOException {
+    Preconditions.checkState(startContainerID >= 0, "Container ID cannot be negative.");
+    validateDRAdminResultLimit("Assignment count", count, 1);
+    ListDRAssignmentsRequestProto request = ListDRAssignmentsRequestProto.newBuilder()
+        .setTraceID(TracingUtil.exportCurrentSpan())
+        .setStartContainerID(startContainerID)
+        .setCount(count)
+        .build();
+    return submitRequest(Type.ListDRAssignments, builder -> builder.setListDRAssignmentsRequest(request))
+        .getListDRAssignmentsResponse();
+  }
+
+  private static void validateDRAdminResultLimit(String name, int limit, int minimum) {
+    Preconditions.checkState(limit >= minimum && limit <= MAX_DR_ADMIN_RESULT_LIMIT,
+        "%s must be between %s and %s.", name, minimum, MAX_DR_ADMIN_RESULT_LIMIT);
+  }
+
+  @Override
+  public SetDRFeatureFlagResponseProto setDRFeatureFlag(boolean enabled) throws IOException {
+    SetDRFeatureFlagRequestProto request = SetDRFeatureFlagRequestProto.newBuilder()
+        .setTraceID(TracingUtil.exportCurrentSpan())
+        .setEnabled(enabled)
+        .build();
+    return submitRequest(Type.SetDRFeatureFlag, builder -> builder.setSetDRFeatureFlagRequest(request))
+        .getSetDRFeatureFlagResponse();
   }
 
   /**

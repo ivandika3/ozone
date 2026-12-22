@@ -139,6 +139,14 @@ public abstract class SCMCommonPlacementPolicy implements
           dataSizeRequired);
   }
 
+  @Override
+  public final List<DatanodeDetails> chooseDatanodes(List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, int nodesRequired, long metadataSizeRequired, long dataSizeRequired,
+      boolean drEnabled) throws SCMException {
+    return chooseDatanodes(UNSET_USED_NODES, excludedNodes, favoredNodes, nodesRequired, metadataSizeRequired,
+        dataSizeRequired, drEnabled);
+  }
+
   /**
    * For each node in the list, lookup the in memory object in node manager and
    * if it exists, swap the passed node with the in memory node. Then return
@@ -189,6 +197,14 @@ public abstract class SCMCommonPlacementPolicy implements
           List<DatanodeDetails> favoredNodes,
           int nodesRequired, long metadataSizeRequired, long dataSizeRequired)
           throws SCMException {
+    return chooseDatanodes(usedNodes, excludedNodes, favoredNodes, nodesRequired, metadataSizeRequired,
+        dataSizeRequired, false);
+  }
+
+  @Override
+  public final List<DatanodeDetails> chooseDatanodes(List<DatanodeDetails> usedNodes,
+      List<DatanodeDetails> excludedNodes, List<DatanodeDetails> favoredNodes, int nodesRequired,
+      long metadataSizeRequired, long dataSizeRequired, boolean drEnabled) throws SCMException {
 /*
   This method calls the chooseDatanodeInternal after fixing
   the excludeList to get the DatanodeDetails from the node manager.
@@ -204,7 +220,22 @@ public abstract class SCMCommonPlacementPolicy implements
  */
     return chooseDatanodesInternal(validateDatanodes(usedNodes),
             validateDatanodes(excludedNodes), favoredNodes, nodesRequired,
-            metadataSizeRequired, dataSizeRequired);
+            metadataSizeRequired, dataSizeRequired, drEnabled);
+  }
+
+  /**
+   * Same as {@link #chooseDatanodesInternal(List, List, List, int, long, long)}
+   * for a pipeline of the requested DR class. Only pipeline placement
+   * policies, which count the pipelines of each datanode, use drEnabled.
+   *
+   * @param drEnabled whether to apply the pipeline-count limits of the
+   *                  DR-enabled pipelines instead of the non-DR pipelines
+   */
+  protected List<DatanodeDetails> chooseDatanodesInternal(List<DatanodeDetails> usedNodes,
+      List<DatanodeDetails> excludedNodes, List<DatanodeDetails> favoredNodes, int nodesRequired,
+      long metadataSizeRequired, long dataSizeRequired, boolean drEnabled) throws SCMException {
+    return chooseDatanodesInternal(usedNodes, excludedNodes, favoredNodes, nodesRequired, metadataSizeRequired,
+        dataSizeRequired);
   }
 
   /**

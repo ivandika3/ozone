@@ -32,6 +32,7 @@ import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProt
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.protobuf.ByteString;
+import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
@@ -71,6 +72,7 @@ import org.apache.hadoop.hdds.scm.container.ContainerManager;
 import org.apache.hadoop.hdds.scm.container.ContainerNotFoundException;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
 import org.apache.hadoop.hdds.scm.container.ReplicationManagerReport;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementDataRecovery;
 import org.apache.hadoop.hdds.scm.container.replication.health.ClosedWithUnhealthyReplicasHandler;
 import org.apache.hadoop.hdds.scm.container.replication.health.ClosingContainerHandler;
@@ -235,6 +237,27 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
              final Clock clock,
              final ContainerReplicaPendingOps replicaPendingOps)
              throws IOException {
+    this(rmConf, conf, containerManager, ratisContainerPlacement, ecContainerPlacement, eventPublisher, scmContext,
+        nodeManager, clock, replicaPendingOps, null);
+  }
+
+  /**
+   * Same as the other constructor, with the DR replication manager, if any,
+   * to keep the Ratis replication handlers aware of the DR replicas.
+   */
+  @SuppressWarnings("parameternumber")
+  public ReplicationManager(final ReplicationManagerConfiguration rmConf,
+             final ConfigurationSource conf,
+             final ContainerManager containerManager,
+             final PlacementPolicy ratisContainerPlacement,
+             final PlacementPolicy ecContainerPlacement,
+             final EventPublisher eventPublisher,
+             final SCMContext scmContext,
+             final NodeManager nodeManager,
+             final Clock clock,
+             final ContainerReplicaPendingOps replicaPendingOps,
+             @Nullable final SCMDRReplicationManager drReplicationManager)
+             throws IOException {
     this.containerManager = containerManager;
     this.scmContext = scmContext;
     this.rmConf = rmConf;
@@ -267,14 +290,14 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
     ecMisReplicationHandler = new ECMisReplicationHandler(ecContainerPlacement,
         conf, this);
     ratisUnderReplicationHandler = new RatisUnderReplicationHandler(
-        ratisContainerPlacement, conf, this);
+        ratisContainerPlacement, conf, this, drReplicationManager);
     ratisOverReplicationHandler =
-        new RatisOverReplicationHandler(ratisContainerPlacement, this);
+        new RatisOverReplicationHandler(ratisContainerPlacement, this, drReplicationManager);
     ratisMisReplicationHandler = new RatisMisReplicationHandler(
-        ratisContainerPlacement, conf, this);
+        ratisContainerPlacement, conf, this, drReplicationManager);
     quasiClosedStuckUnderReplicationHandler =
-        new QuasiClosedStuckUnderReplicationHandler(ratisContainerPlacement, conf, this);
-    quasiClosedStuckOverReplicationHandler = new QuasiClosedStuckOverReplicationHandler(this);
+        new QuasiClosedStuckUnderReplicationHandler(ratisContainerPlacement, conf, this, drReplicationManager);
+    quasiClosedStuckOverReplicationHandler = new QuasiClosedStuckOverReplicationHandler(this, drReplicationManager);
     underReplicatedProcessor =
         new UnderReplicatedProcessor(this, rmConf::getUnderReplicatedInterval);
     overReplicatedProcessor =

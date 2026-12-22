@@ -38,7 +38,11 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DecommissionScmResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainerIdExportStatusResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRAssignmentResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRReportResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ListDRAssignmentsResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SafeModeRuleStatusProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SetDRFeatureFlagResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.StartContainerBalancerResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.Type;
 import org.apache.hadoop.hdds.scm.DatanodeAdminError;
@@ -603,4 +607,50 @@ public interface StorageContainerLocationInternalInterface extends Closeable {
    */
   DataCenterCommandResponseProto handleDataCenterCommand(
       DataCenterCommandRequestProto requestProto) throws IOException;
+
+  /**
+   * Returns a DR report with independently bounded diagnostics and samples.
+   *
+   * @param topN maximum number of lagging containers to include
+   * @param staleReplicaLimit maximum number of stale replica diagnostics
+   * @param sampleLimit maximum number of warning and critical samples
+   * @param filter lifecycle filter: active, promoted, states, or all
+   * @param lifecycleStates lifecycle states used when filter is states
+   * @return the latest DR report snapshot
+   */
+  GetDRReportResponseProto getDRReport(int topN, int staleReplicaLimit, int sampleLimit, String filter,
+      List<String> lifecycleStates) throws IOException;
+
+  /**
+   * Returns the DR report for one container.
+   *
+   * @param containerID container ID
+   * @return the latest DR report for the container
+   */
+  GetDRReportResponseProto getDRReport(long containerID) throws IOException;
+
+  /**
+   * Returns the current DR assignment for one container.
+   *
+   * @param containerID container ID
+   * @return assignment lookup result
+   */
+  GetDRAssignmentResponseProto getDRAssignment(long containerID) throws IOException;
+
+  /**
+   * Lists persisted DR assignments and their current progress checkpoints.
+   *
+   * @param startContainerID container ID after which to start
+   * @param count maximum number of assignments to return
+   * @return the matching DR assignments
+   */
+  ListDRAssignmentsResponseProto listDRAssignments(long startContainerID, int count) throws IOException;
+
+  /**
+   * Enables or disables cluster-wide DR replication.
+   *
+   * @param enabled whether DR replication is enabled
+   * @return the resulting DR state
+   */
+  SetDRFeatureFlagResponseProto setDRFeatureFlag(boolean enabled) throws IOException;
 }

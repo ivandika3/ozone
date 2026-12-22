@@ -20,6 +20,7 @@ package org.apache.hadoop.hdds.scm.server;
 import static org.apache.hadoop.hdds.scm.events.SCMEvents.CMD_STATUS_REPORT;
 import static org.apache.hadoop.hdds.scm.events.SCMEvents.CONTAINER_ACTIONS;
 import static org.apache.hadoop.hdds.scm.events.SCMEvents.CONTAINER_REPORT;
+import static org.apache.hadoop.hdds.scm.events.SCMEvents.DR_CONTAINER_REPLICATION_REPORT;
 import static org.apache.hadoop.hdds.scm.events.SCMEvents.INCREMENTAL_CONTAINER_REPORT;
 import static org.apache.hadoop.hdds.scm.events.SCMEvents.NODE_REPORT;
 import static org.apache.hadoop.hdds.scm.events.SCMEvents.PIPELINE_ACTIONS;
@@ -35,6 +36,7 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.CommandStatusReportsProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerActionsProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReportsProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.DRContainerReplicationReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.IncrementalContainerReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.NodeReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.PipelineActionsProto;
@@ -189,6 +191,14 @@ public final class SCMDatanodeHeartbeatDispatcher {
               new CommandStatusReportFromDatanode(
                   datanodeDetails,
                   commandStatusReport));
+        }
+      }
+
+      if (heartbeat.getDrContainerReplicationReportsCount() != 0) {
+        LOG.debug("Dispatching DR Container Replication Reports.");
+        for (DRContainerReplicationReportProto report : heartbeat.getDrContainerReplicationReportsList()) {
+          eventPublisher.fireEvent(DR_CONTAINER_REPLICATION_REPORT,
+              new DRContainerReplicationReportFromDatanode(datanodeDetails, report));
         }
       }
     }
@@ -452,6 +462,18 @@ public final class SCMDatanodeHeartbeatDispatcher {
 
     public CommandStatusReportFromDatanode(DatanodeDetails datanodeDetails,
         CommandStatusReportsProto report) {
+      super(datanodeDetails, report);
+    }
+  }
+
+  /**
+   * DR container replication progress report event payload with origin.
+   */
+  public static class DRContainerReplicationReportFromDatanode
+      extends ReportFromDatanode<DRContainerReplicationReportProto> {
+
+    public DRContainerReplicationReportFromDatanode(DatanodeDetails datanodeDetails,
+        DRContainerReplicationReportProto report) {
       super(datanodeDetails, report);
     }
   }

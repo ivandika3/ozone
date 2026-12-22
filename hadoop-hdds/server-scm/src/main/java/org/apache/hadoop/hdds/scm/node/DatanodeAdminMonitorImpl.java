@@ -18,6 +18,7 @@
 package org.apache.hadoop.hdds.scm.node;
 
 import com.google.common.annotations.VisibleForTesting;
+import jakarta.annotation.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -39,6 +40,8 @@ import org.apache.hadoop.hdds.scm.container.ContainerID;
 import org.apache.hadoop.hdds.scm.container.ContainerNotFoundException;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
 import org.apache.hadoop.hdds.scm.container.ReplicationManagerReport;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager.DatanodeAdminDRStatus;
 import org.apache.hadoop.hdds.scm.container.replication.ContainerReplicaCount;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
@@ -77,6 +80,7 @@ public class DatanodeAdminMonitorImpl implements DatanodeAdminMonitor {
   private EventPublisher eventQueue;
   private NodeManager nodeManager;
   private ReplicationManager replicationManager;
+  private final SCMDRReplicationManager drReplicationManager;
   private Queue<TrackedNode> pendingNodes = new ArrayDeque();
   private Queue<TrackedNode> cancelledNodes = new ArrayDeque();
   private Set<TrackedNode> trackedNodes = ConcurrentHashMap.newKeySet();
@@ -87,6 +91,7 @@ public class DatanodeAdminMonitorImpl implements DatanodeAdminMonitor {
   private long trackedRecommission = 0;
   private long unClosedContainers = 0;
   private long underReplicatedContainers = 0;
+  private long containersWaitingForDR = 0;
 
   private Map<String, ContainerStateInWorkflow> containerStateByHost;
 
@@ -143,6 +148,16 @@ public class DatanodeAdminMonitorImpl implements DatanodeAdminMonitor {
       EventPublisher eventQueue,
       NodeManager nodeManager,
       ReplicationManager replicationManager) {
+    this(conf, eventQueue, nodeManager, replicationManager, null);
+  }
+
+  /**
+   * @param drReplicationManager if not null, the admin workflow of a datanode
+   *     also waits for the DR replication depending on the datanode.
+   */
+  public DatanodeAdminMonitorImpl(OzoneConfiguration conf, EventPublisher eventQueue, NodeManager nodeManager,
+      ReplicationManager replicationManager, @Nullable SCMDRReplicationManager drReplicationManager) {
+    this.drReplicationManager = drReplicationManager;
     this.eventQueue = eventQueue;
     this.nodeManager = nodeManager;
     this.replicationManager = replicationManager;
@@ -269,6 +284,7 @@ public class DatanodeAdminMonitorImpl implements DatanodeAdminMonitor {
       metrics.setContainersSufficientlyReplicatedTotal(
           sufficientlyReplicatedContainers);
       metrics.setPipelinesWaitingToCloseTotal(pipelinesWaitingToClose);
+      metrics.setContainersWaitingForDRTotal(containersWaitingForDR);
       metrics.metricRecordOfContainerStateByHost(containerStateByHost);
     }
   }
@@ -278,6 +294,7 @@ public class DatanodeAdminMonitorImpl implements DatanodeAdminMonitor {
     sufficientlyReplicatedContainers = 0;
     unClosedContainers = 0;
     underReplicatedContainers = 0;
+    containersWaitingForDR = 0;
   }
 
   private void processCancelledNodes() {
@@ -329,7 +346,8 @@ public class DatanodeAdminMonitorImpl implements DatanodeAdminMonitor {
               // state.
               && status.getOperationalState()
                   == dn.getPersistedOpState()
-              && checkContainersReplicatedOnNode(trackedNode)) {
+              && checkContainersReplicatedOnNode(trackedNode)
+              && checkContainersAllowedForDR(trackedNode)) {
             // CheckContainersReplicatedOnNode may take a short time to run
             // so after it completes, re-get the nodestatus to check the health
             // and ensure the state is still good to continue
@@ -492,6 +510,44 @@ public class DatanodeAdminMonitorImpl implements DatanodeAdminMonitor {
       }
     }
     return new HashMap<>();
+  }
+
+  /**
+   * Checks whether the datanode can complete its admin workflow from the DR
+   * perspective.
+   *
+   * <p>The normal maintenance/decommission checks run before this method. This
+   * method only adds the cross-DC gate for containers that are managed by the DR
+   * replication manager. For a source-DC datanode, the workflow can complete
+   * once DR can continue from another viable source replica. For a host-DC
+   * datanode, the workflow waits while the datanode is still the active host of
+   * an unfinished DR assignment. If DR is disabled or the monitor was created
+   * without the DR replication manager, the existing admin workflow behavior is kept.
+   */
+  private boolean checkContainersAllowedForDR(TrackedNode trackedNode) throws NodeNotFoundException {
+    if (drReplicationManager == null) {
+      return true;
+    }
+    final DatanodeDetails dn = trackedNode.getDatanodeDetails();
+    final DatanodeAdminDRStatus status = drReplicationManager.checkAdminTransitionAllowed(dn);
+    if (status.isAllowed()) {
+      return true;
+    }
+    containersWaitingForDR += status.getWaitingCount();
+    final ContainerStateInWorkflow current = containerStateByHost.get(dn.getHostName());
+    containerStateByHost.put(dn.getHostName(), current == null
+        ? new ContainerStateInWorkflow(dn.getHostName(), 0L, 0L, 0L, 0L, trackedNode.getStartTime(),
+            status.getWaitingCount())
+        : new ContainerStateInWorkflow(dn.getHostName(), current.getSufficientlyReplicated(),
+            current.getUnderReplicatedContainers(), current.getUnclosedContainers(),
+            current.getPipelinesWaitingToClose(), current.getStartTime(), status.getWaitingCount()));
+    LOG.info("Waiting for DR before completing admin workflow for {}. " +
+            "There are {} containers waiting for DR. Reasons: {}. Containers: {}",
+        dn, status.getWaitingCount(), status.getReasonCounts(),
+        status.getWaitingContainers().stream()
+            .limit(containerDetailsLoggingLimit)
+            .map(Object::toString).collect(Collectors.joining(", ")));
+    return false;
   }
 
   private String replicaDetails(Collection<ContainerReplica> replicas) {

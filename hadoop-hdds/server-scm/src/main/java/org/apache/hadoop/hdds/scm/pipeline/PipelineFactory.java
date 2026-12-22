@@ -96,8 +96,14 @@ public class PipelineFactory {
       ReplicationConfig replicationConfig, List<DatanodeDetails> excludedNodes,
       List<DatanodeDetails> favoredNodes)
       throws IOException {
-    Pipeline pipeline = providers.get(replicationConfig.getReplicationType())
-        .create(replicationConfig, excludedNodes, favoredNodes);
+    return create(replicationConfig, excludedNodes, favoredNodes, false);
+  }
+
+  public Pipeline create(ReplicationConfig replicationConfig, List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, boolean drEnabled) throws IOException {
+    final PipelineProvider provider = providers.get(replicationConfig.getReplicationType());
+    Pipeline pipeline = drEnabled ? provider.create(replicationConfig, excludedNodes, favoredNodes, true)
+        : provider.create(replicationConfig, excludedNodes, favoredNodes);
     checkPipeline(pipeline);
     return pipeline;
   }

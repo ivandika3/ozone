@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +77,8 @@ public final class Pipeline {
 
   private final PipelineState state;
   private final Map<DatanodeDetails, Long> nodeStatus;
+  // datanodes hosting a hidden DR replica, only set in read pipelines
+  private final ImmutableList<DatanodeDetails> drNodes;
   private final Map<DatanodeDetails, Integer> replicaIndexes;
   // nodes with ordered distance to client
   private final ImmutableList<DatanodeDetails> nodesInOrder;
@@ -85,6 +88,8 @@ public final class Pipeline {
   private Instant creationTimestamp;
   // suggested leader id with high priority
   private final DatanodeID suggestedLeaderId;
+  // whether the containers of this pipeline are replicated to the DR data center
+  private final boolean drEnabled;
 
   private final Instant stateEnterTime;
 
@@ -109,10 +114,12 @@ public final class Pipeline {
     leaderId = b.leaderId;
     suggestedLeaderId = b.suggestedLeaderId;
     nodeStatus = b.nodeStatus;
+    drNodes = b.drNodes != null ? ImmutableList.copyOf(b.drNodes) : ImmutableList.of();
     nodesInOrder = b.nodesInOrder != null ? ImmutableList.copyOf(b.nodesInOrder) : ImmutableList.of();
     replicaIndexes = b.replicaIndexes;
     creationTimestamp = b.creationTimestamp != null ? b.creationTimestamp : Instant.now();
     stateEnterTime = Instant.now();
+    drEnabled = b.drEnabled;
   }
 
   public static Codec<Pipeline> getCodec() {
@@ -214,6 +221,30 @@ public final class Pipeline {
   @JsonIgnore
   public Set<DatanodeDetails> getNodeSet() {
     return Collections.unmodifiableSet(nodeStatus.keySet());
+  }
+
+  /**
+   * Returns the datanodes hosting a hidden DR replica of the pipeline containers.
+   */
+  public List<DatanodeDetails> getDRNodes() {
+    return new ArrayList<>(drNodes);
+  }
+
+  @JsonIgnore
+  public Set<DatanodeDetails> getDRNodeSet() {
+    return Collections.unmodifiableSet(new LinkedHashSet<>(drNodes));
+  }
+
+  public boolean isDRReplica(DatanodeDetails dn) {
+    return drNodes.contains(dn);
+  }
+
+  public boolean hasDRReplicas() {
+    return !drNodes.isEmpty();
+  }
+
+  public boolean isDrEnabled() {
+    return drEnabled;
   }
 
   /**
@@ -368,6 +399,17 @@ public final class Pipeline {
     return nodesInOrder;
   }
 
+  /**
+   * Returns {@link #getNodesInOrder()} followed by the DR replica nodes, which
+   * are only used for reads when the other nodes are not available.
+   */
+  @JsonIgnore
+  public List<DatanodeDetails> getNodesInOrderWithDRFallback() {
+    List<DatanodeDetails> nodes = new ArrayList<>(getNodesInOrder());
+    nodes.addAll(drNodes);
+    return nodes;
+  }
+
   void reportDatanode(DatanodeDetails dn) throws IOException {
     //This is a workaround for the case a datanode restarted with reinitializing it's dnId but it still reports the
     // same set of pipelines it was part of. The pipeline report should be accepted for this anomalous condition.
@@ -441,14 +483,30 @@ public final class Pipeline {
       memberReplicaIndexes.add(replicaIndexes.getOrDefault(dn, 0));
     }
 
+    boolean drOnlyPipeline = members.isEmpty();
+    if (drOnlyPipeline) {
+      // The client acquires its connection from members before it can apply
+      // DR fallback. Expose a DR-only read pipeline as normal members.
+      for (DatanodeDetails dn : drNodes) {
+        members.add(dn.toProto(clientVersion, filterPorts));
+        memberReplicaIndexes.add(0);
+      }
+    }
+
     HddsProtos.Pipeline.Builder builder = HddsProtos.Pipeline.newBuilder()
         .setId(id.getProtobuf())
         .setType(replicationConfig.getReplicationType())
         .setState(PipelineState.getProtobuf(state))
         .setLeaderID(leaderId != null ? leaderId.toString() : "")
         .setCreationTimeStamp(creationTimestamp.toEpochMilli())
+        .setDrEnabled(drEnabled)
         .addAllMembers(members)
         .addAllMemberReplicaIndexes(memberReplicaIndexes);
+    if (!drOnlyPipeline && ClientVersion.DR_AWARE_PIPELINE.isSupportedBy(clientVersion)) {
+      for (DatanodeDetails dn : drNodes) {
+        builder.addDrMembers(dn.toProto(clientVersion, filterPorts));
+      }
+    }
 
     if (replicationConfig instanceof ECReplicationConfig) {
       builder.setEcReplicationConfig(((ECReplicationConfig) replicationConfig)
@@ -535,6 +593,10 @@ public final class Pipeline {
       nodes.put(DatanodeDetails.getFromProtoBuf(member), repIndex);
       index++;
     }
+    List<DatanodeDetails> drNodes = new ArrayList<>();
+    for (DatanodeDetailsProto drMember : pipeline.getDrMembersList()) {
+      drNodes.add(DatanodeDetails.getFromProtoBuf(drMember));
+    }
     DatanodeID leaderId = null;
     if (pipeline.hasLeaderDatanodeID()) {
       leaderId = DatanodeID.of(pipeline.getLeaderDatanodeID().getUuid());
@@ -562,10 +624,12 @@ public final class Pipeline {
         .setReplicationConfig(config)
         .setState(PipelineState.fromProtobuf(pipeline.getState()))
         .setNodes(new ArrayList<>(nodes.keySet()))
+        .setDRNodes(drNodes)
         .setReplicaIndexes(nodes)
         .setLeaderId(leaderId)
         .setSuggestedLeaderId(suggestedLeaderId)
         .setNodeOrder(pipeline.getMemberOrdersList())
+        .setDrEnabled(pipeline.getDrEnabled())
         .setCreateTimestamp(pipeline.getCreationTimeStamp());
   }
 
@@ -607,6 +671,7 @@ public final class Pipeline {
 
     b.append(']')
         .append(", ReplicationConfig: ").append(replicationConfig)
+        .append(", DREnabled:").append(drEnabled)
         .append(", State:").append(getPipelineState())
         .append(", leaderId:").append(leaderId != null ? leaderId.toString() : "")
         .append(", CreationTimestamp").append(getCreationTimestamp().atZone(ZoneId.systemDefault()))
@@ -626,12 +691,14 @@ public final class Pipeline {
     private ReplicationConfig replicationConfig = null;
     private PipelineState state = null;
     private Map<DatanodeDetails, Long> nodeStatus = null;
+    private List<DatanodeDetails> drNodes = null;
     private List<Integer> nodeOrder = null;
     private List<DatanodeDetails> nodesInOrder = null;
     private DatanodeID leaderId = null;
     private Instant creationTimestamp = null;
     private DatanodeID suggestedLeaderId = null;
     private Map<DatanodeDetails, Integer> replicaIndexes = ImmutableMap.of();
+    private boolean drEnabled;
 
     private Builder() { }
 
@@ -640,10 +707,12 @@ public final class Pipeline {
       this.replicationConfig = pipeline.replicationConfig;
       this.state = pipeline.state;
       this.nodeStatus = pipeline.nodeStatus;
+      this.drNodes = pipeline.drNodes;
       this.nodesInOrder = pipeline.nodesInOrder;
       this.leaderId = pipeline.getLeaderId();
       this.creationTimestamp = pipeline.getCreationTimestamp();
       this.suggestedLeaderId = pipeline.getSuggestedLeaderId();
+      this.drEnabled = pipeline.isDrEnabled();
       if (nodeStatus != null) {
         final ImmutableMap.Builder<DatanodeDetails, Integer> b = ImmutableMap.builder();
         for (DatanodeDetails dn : nodeStatus.keySet()) {
@@ -705,6 +774,11 @@ public final class Pipeline {
       return this;
     }
 
+    public Builder setDRNodes(List<DatanodeDetails> nodes) {
+      this.drNodes = new LinkedList<>(new LinkedHashSet<>(nodes));
+      return this;
+    }
+
     public Builder setNodeOrder(List<Integer> orders) {
       // for build from ProtoBuf
       this.nodeOrder = Collections.unmodifiableList(orders);
@@ -736,11 +810,24 @@ public final class Pipeline {
       return this;
     }
 
+    public Builder setDrEnabled(boolean enabled) {
+      this.drEnabled = enabled;
+      return this;
+    }
+
     public Pipeline build() {
       Objects.requireNonNull(id, "id == null");
       Objects.requireNonNull(replicationConfig, "replicationConfig == null");
       Objects.requireNonNull(state, "state == null");
       Objects.requireNonNull(nodeStatus, "nodeStatus == null");
+      if (drNodes != null) {
+        drNodes = new LinkedList<>(drNodes);
+        for (DatanodeDetails dn : nodeStatus.keySet()) {
+          if (drNodes.remove(dn)) {
+            LOG.warn("Ignoring DR member {} already present as source member in pipeline {}", dn, id);
+          }
+        }
+      }
 
       if (nodeOrder != null && !nodeOrder.isEmpty()) {
         List<DatanodeDetails> nodesWithOrder = new ArrayList<>();

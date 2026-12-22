@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.hdds.scm.container.replication;
 
+import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
@@ -26,6 +27,7 @@ import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.scm.PlacementPolicy;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.ratis.protocol.exceptions.NotLeaderException;
 
 /**
@@ -34,10 +36,25 @@ import org.apache.ratis.protocol.exceptions.NotLeaderException;
  */
 public class RatisMisReplicationHandler extends MisReplicationHandler {
 
+  private final SCMDRReplicationManager drReplicationManager;
+
   public RatisMisReplicationHandler(
           PlacementPolicy containerPlacement,
           ConfigurationSource conf, ReplicationManager replicationManager) {
+    this(containerPlacement, conf, replicationManager, null);
+  }
+
+  public RatisMisReplicationHandler(PlacementPolicy containerPlacement, ConfigurationSource conf,
+      ReplicationManager replicationManager, @Nullable SCMDRReplicationManager drReplicationManager) {
     super(containerPlacement, conf, replicationManager);
+    this.drReplicationManager = drReplicationManager;
+  }
+
+  @Override
+  protected void addReplicationTargetExclusions(ContainerInfo container, List<DatanodeDetails> excludedNodes) {
+    if (drReplicationManager != null) {
+      drReplicationManager.addNormalReplicationTargetExclusions(container, excludedNodes);
+    }
   }
 
   @Override

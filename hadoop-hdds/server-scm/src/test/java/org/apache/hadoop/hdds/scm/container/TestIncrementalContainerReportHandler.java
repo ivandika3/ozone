@@ -29,11 +29,16 @@ import static org.apache.hadoop.hdds.scm.container.TestContainerReportHandler.ge
 import static org.apache.hadoop.hdds.scm.upgrade.ScmUpgradeTestUtils.mockVersionManager;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.File;
@@ -64,6 +69,7 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReportsProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.IncrementalContainerReportProto;
 import org.apache.hadoop.hdds.scm.HddsTestUtils;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.replication.ContainerReplicaPendingOps;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.ha.SCMHAManager;
@@ -747,6 +753,121 @@ public class TestIncrementalContainerReportHandler {
       numReplicasChecked++;
     }
     assertEquals(numNodes, numReplicasChecked);
+  }
+
+  @Test
+  public void testDrReplicaIsHiddenFromContainerManager() throws Exception {
+    final SCMDRReplicationManager drReplicationManager = mock(SCMDRReplicationManager.class);
+    final IncrementalContainerReportHandler reportHandler = new IncrementalContainerReportHandler(
+        nodeManager, containerManager, scmContext, drReplicationManager);
+    final ContainerInfo container = getContainer(LifeCycleState.CLOSED);
+    final DatanodeDetails datanode = randomDatanodeDetails();
+    nodeManager.register(datanode, null, null);
+    containerStateManager.addContainer(container.getProtobuf());
+    final ContainerReplicaProto replica = getIncrementalContainerReportProto(container.containerID(),
+        ContainerReplicaProto.State.CLOSED, datanode.getUuidString()).getReport(0).toBuilder()
+        .setDrEnabled(true)
+        .setIsDRReplica(true)
+        .setDrAssignmentEpoch(7L)
+        .build();
+    when(drReplicationManager.handleContainerReplicaReport(datanode, container, replica)).thenReturn(true);
+
+    reportHandler.onMessage(new IncrementalContainerReportFromDatanode(datanode,
+        getIncrementalContainerReportProto(replica)), publisher);
+
+    verify(drReplicationManager).handleContainerReplicaReport(datanode, container, replica);
+    verify(drReplicationManager, never()).handleSourceContainerState(any());
+    assertEquals(0, containerStateManager.getContainerReplicas(container.containerID()).size());
+    assertFalse(nodeManager.getContainers(datanode).contains(container.containerID()));
+  }
+
+  @Test
+  public void testNormalReplicaOfDrContainerIsPostProcessed() throws Exception {
+    final SCMDRReplicationManager drReplicationManager = mock(SCMDRReplicationManager.class);
+    final IncrementalContainerReportHandler reportHandler = new IncrementalContainerReportHandler(
+        nodeManager, containerManager, scmContext, drReplicationManager);
+    final ContainerInfo container = getContainer(LifeCycleState.CLOSING);
+    final DatanodeDetails datanode = randomDatanodeDetails();
+    nodeManager.register(datanode, null, null);
+    containerStateManager.addContainer(container.getProtobuf());
+    final ContainerReplicaProto replica = getIncrementalContainerReportProto(container.containerID(),
+        ContainerReplicaProto.State.CLOSED, datanode.getUuidString()).getReport(0).toBuilder()
+        .setDrEnabled(true)
+        .build();
+
+    reportHandler.onMessage(new IncrementalContainerReportFromDatanode(datanode,
+        getIncrementalContainerReportProto(replica)), publisher);
+
+    verify(drReplicationManager).handleContainerReplicaReport(datanode, container, replica);
+    verify(drReplicationManager).handleSourceContainerState(
+        argThat(reported -> reported.getState() == LifeCycleState.CLOSED));
+    assertEquals(1, containerStateManager.getContainerReplicas(container.containerID()).size());
+  }
+
+  @Test
+  public void testDrHandlingIsSkippedWhenReplicaIsNotDrEnabled() throws Exception {
+    final SCMDRReplicationManager drReplicationManager = mock(SCMDRReplicationManager.class);
+    final IncrementalContainerReportHandler reportHandler = new IncrementalContainerReportHandler(
+        nodeManager, containerManager, scmContext, drReplicationManager);
+    final ContainerInfo container = getContainer(LifeCycleState.CLOSED);
+    final DatanodeDetails datanode = randomDatanodeDetails();
+    nodeManager.register(datanode, null, null);
+    containerStateManager.addContainer(container.getProtobuf());
+
+    reportHandler.onMessage(new IncrementalContainerReportFromDatanode(datanode,
+        getIncrementalContainerReportProto(container.containerID(), ContainerReplicaProto.State.CLOSED,
+            datanode.getUuidString())), publisher);
+
+    verify(drReplicationManager, never()).handleContainerReplicaReport(any(), any(), any());
+    verify(drReplicationManager, never()).handleSourceContainerState(any());
+    assertEquals(1, containerStateManager.getContainerReplicas(container.containerID()).size());
+  }
+
+  @Test
+  public void testDrMetadataIsRejectedWhenReplicaIsNotDrEnabled() throws Exception {
+    final SCMDRReplicationManager drReplicationManager = mock(SCMDRReplicationManager.class);
+    final IncrementalContainerReportHandler reportHandler = new IncrementalContainerReportHandler(
+        nodeManager, containerManager, scmContext, drReplicationManager);
+    final ContainerInfo container = getContainer(LifeCycleState.CLOSED);
+    final DatanodeDetails datanode = randomDatanodeDetails();
+    nodeManager.register(datanode, null, null);
+    containerStateManager.addContainer(container.getProtobuf());
+    final ContainerReplicaProto validReplica = getIncrementalContainerReportProto(container.containerID(),
+        ContainerReplicaProto.State.CLOSED, datanode.getUuidString()).getReport(0);
+    reportHandler.onMessage(new IncrementalContainerReportFromDatanode(datanode,
+        getIncrementalContainerReportProto(validReplica)), publisher);
+    assertEquals(1, containerStateManager.getContainerReplicas(container.containerID()).size());
+
+    final ContainerReplicaProto invalidReplica = validReplica.toBuilder().setDrAssignmentEpoch(7L).build();
+    reportHandler.onMessage(new IncrementalContainerReportFromDatanode(datanode,
+        getIncrementalContainerReportProto(invalidReplica)), publisher);
+
+    verify(drReplicationManager, never()).handleContainerReplicaReport(any(), any(), any());
+    verify(drReplicationManager).removeDrReplicaReport(datanode, container.getContainerID());
+    assertEquals(0, containerStateManager.getContainerReplicas(container.containerID()).size());
+    assertFalse(nodeManager.getContainers(datanode).contains(container.containerID()));
+  }
+
+  @Test
+  public void testDeletedDrReplicaOfMissingContainerIsForwarded() throws Exception {
+    final SCMDRReplicationManager drReplicationManager = mock(SCMDRReplicationManager.class);
+    final IncrementalContainerReportHandler reportHandler = new IncrementalContainerReportHandler(
+        nodeManager, containerManager, scmContext, drReplicationManager);
+    final DatanodeDetails datanode = randomDatanodeDetails();
+    nodeManager.register(datanode, null, null);
+    final ContainerID containerID = ContainerID.valueOf(999L);
+    final ContainerReplicaProto replica = getIncrementalContainerReportProto(containerID,
+        ContainerReplicaProto.State.DELETED, datanode.getUuidString()).getReport(0).toBuilder()
+        .setDrEnabled(true)
+        .setIsDRReplica(true)
+        .setDrAssignmentEpoch(8L)
+        .build();
+
+    reportHandler.onMessage(new IncrementalContainerReportFromDatanode(datanode,
+        getIncrementalContainerReportProto(replica)), publisher);
+
+    verify(drReplicationManager).handleContainerReplicaReport(datanode, null, replica);
+    assertFalse(nodeManager.getContainers(datanode).contains(containerID));
   }
 
   private static IncrementalContainerReportProto

@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.hdds.scm.container.replication;
 
+import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.util.Comparator;
 import java.util.List;
@@ -25,6 +26,7 @@ import java.util.stream.Collectors;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.node.states.NodeNotFoundException;
 
 /**
@@ -35,11 +37,18 @@ public class QuasiClosedStuckOverReplicationHandler implements UnhealthyReplicat
   private static final org.slf4j.Logger LOG =
       org.slf4j.LoggerFactory.getLogger(QuasiClosedStuckOverReplicationHandler.class);
   private final ReplicationManager replicationManager;
+  private final SCMDRReplicationManager drReplicationManager;
   private final ReplicationManagerMetrics metrics;
 
   public QuasiClosedStuckOverReplicationHandler(final ReplicationManager replicationManager) {
+    this(replicationManager, null);
+  }
+
+  public QuasiClosedStuckOverReplicationHandler(ReplicationManager replicationManager,
+      @Nullable SCMDRReplicationManager drReplicationManager) {
     this.replicationManager = replicationManager;
     this.metrics = replicationManager.getMetrics();
+    this.drReplicationManager = drReplicationManager;
   }
 
   @Override
@@ -93,14 +102,27 @@ public class QuasiClosedStuckOverReplicationHandler implements UnhealthyReplicat
     IOException firstException = null;
     for (QuasiClosedStuckReplicaCount.MisReplicatedOrigin origin : misReplicatedOrigins) {
       List<ContainerReplica> sortedReplicas = getSortedReplicas(origin.getSources());
-      for (int i = 0; i < origin.getReplicaDelta(); i++) {
+      // Iterate in deterministic order, skipping the replicas protected by DR, until replicaDelta replicas
+      // are deleted. A skipped replica does not count toward the delta; an overloaded send does.
+      int deleted = 0;
+      for (ContainerReplica replica : sortedReplicas) {
+        if (deleted >= origin.getReplicaDelta()) {
+          break;
+        }
+        // DR target replicas are not in this replica set, so only do not delete
+        // a replica which is a source of an active DR assignment.
+        if (drReplicationManager != null &&
+            !drReplicationManager.canDeleteReplica(containerInfo, replica.getDatanodeDetails(), true)) {
+          continue;
+        }
+        deleted++;
         try {
           replicationManager.sendThrottledDeleteCommand(
-              containerInfo, 0, sortedReplicas.get(i).getDatanodeDetails(), true);
+              containerInfo, 0, replica.getDatanodeDetails(), true);
           totalCommandsSent++;
         } catch (CommandTargetOverloadedException e) {
           LOG.debug("Unable to send delete command for container {} to {} as it has too many pending delete commands",
-              containerInfo, sortedReplicas.get(i).getDatanodeDetails());
+              containerInfo, replica.getDatanodeDetails());
           firstException = e;
         }
       }

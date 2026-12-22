@@ -58,8 +58,30 @@ public interface BlockManager extends Closeable {
    * @return AllocatedBlock
    * @throws IOException
    */
-  AllocatedBlock allocateBlock(long size, ReplicationConfig replicationConfig,
+  default AllocatedBlock allocateBlock(long size, ReplicationConfig replicationConfig,
       String owner, ExcludeList excludeList, CallerContext callerContext)
+      throws IOException, TimeoutException {
+    return allocateBlock(size, replicationConfig, owner, excludeList, callerContext, false);
+  }
+
+  /**
+   * Allocates a new block for a given size and effective DR eligibility.
+   * <p>
+   * The caller resolves DR eligibility against the SCM cluster DR flag
+   * before calling this method. DR-enabled allocation requires RATIS/THREE.
+   *
+   * @param size - Block Size
+   * @param replicationConfig configuration of the replication method
+   * @param excludeList List of datanodes/containers to exclude during block
+   *                    allocation.
+   * @param callerContext information of the original client
+   * @param drEnabled effective DR eligibility resolved by SCM; true selects
+   *                  DR-enabled containers and false selects non-DR containers
+   * @return AllocatedBlock
+   * @throws IOException
+   */
+  AllocatedBlock allocateBlock(long size, ReplicationConfig replicationConfig,
+      String owner, ExcludeList excludeList, CallerContext callerContext, boolean drEnabled)
       throws IOException, TimeoutException;
 
   /**

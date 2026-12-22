@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -124,7 +125,7 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
     AllocatedBlock block = blockInPipeline(1L, pipeline);
 
     when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class),
-        anyString(), any(), anyString(), any())).thenReturn(Collections.singletonList(block));
+        anyString(), any(), anyString(), any(), anyBoolean())).thenReturn(Collections.singletonList(block));
 
     service = new ScmBlockLocationProtocolServerSideTranslatorPB(impl, scm, mock(ProtocolMessageMetrics.class));
   }
@@ -187,7 +188,7 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
 
   private void setAllocatedBlocks(List<AllocatedBlock> blocks) throws Exception {
     when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class),
-        anyString(), any(), anyString(), any())).thenReturn(blocks);
+        anyString(), any(), anyString(), any(), anyBoolean())).thenReturn(blocks);
   }
 
   private void assertAllMembersHaveVersion(int expected,
@@ -202,7 +203,7 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
   @Test
   void missingPipelineResultSurvivesScmRpcTranslators() throws Exception {
     when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class),
-        anyString(), any(), anyString(), any()))
+        anyString(), any(), anyString(), any(), anyBoolean()))
         .thenThrow(new SCMException("waited pipeline disappeared", SCMException.ResultCodes.PIPELINE_NOT_FOUND));
 
     AllocateScmBlockRequestProto allocation = AllocateScmBlockRequestProto.newBuilder()
@@ -364,7 +365,8 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
 
   @Test
   public void testSendMarksServerSpanErrorOnFailedResponse() throws Exception {
-    when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class), anyString(), any(), anyString(), any()))
+    when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class), anyString(), any(), anyString(), any(),
+        anyBoolean()))
         .thenThrow(new SCMException("safe mode", SCMException.ResultCodes.SAFE_MODE_EXCEPTION));
 
     try (InMemorySpanCollectorForTesting collector = InMemorySpanCollectorForTesting.install("scm")) {
@@ -377,7 +379,8 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
 
   @Test
   public void testSendRethrownExceptionIsRecordedOnlyByDispatcher() throws Exception {
-    when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class), anyString(), any(), anyString(), any()))
+    when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class), anyString(), any(), anyString(), any(),
+        anyBoolean()))
         .thenThrow(new StateMachineException("apply failed"));
 
     try (InMemorySpanCollectorForTesting collector = InMemorySpanCollectorForTesting.install("scm")) {

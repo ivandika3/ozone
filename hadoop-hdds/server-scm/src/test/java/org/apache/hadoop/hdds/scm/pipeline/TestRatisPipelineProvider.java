@@ -24,6 +24,7 @@ import static org.apache.hadoop.hdds.scm.ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE;
 import static org.apache.hadoop.hdds.scm.ScmConfigKeys.OZONE_SCM_PIPELINE_PLACEMENT_IMPL_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -52,6 +53,7 @@ import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.container.ContainerID;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
 import org.apache.hadoop.hdds.scm.container.MockNodeManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationConfig;
 import org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementRackScatter;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMHAManager;
@@ -507,6 +509,59 @@ public class TestRatisPipelineProvider extends AbstractNCopyPipelineProviderTest
     String expectedError = String.format(
         "Cannot create pipeline as it would exceed the limit per datanode: %d replicationConfig: RATIS/THREE", limit);
     assertEquals(expectedError, exception.getMessage());
+  }
+
+  @Test
+  public void testDrAndNonDrPipelinesAreLimitedIndependently() throws Exception {
+    nodeCount = 13;
+    init(1, new OzoneConfiguration(), testDir);
+    final RatisReplicationConfig three = RatisReplicationConfig.getInstance(ReplicationFactor.THREE);
+
+    final int nonDrPipelines = createPipelinesUntilLimit(three, false);
+    assertThat(nonDrPipelines).isPositive();
+    // The DR-enabled pipelines are counted independently of the non-DR pipelines.
+    assertEquals(nonDrPipelines, createPipelinesUntilLimit(three, true));
+  }
+
+  @Test
+  public void testDrPipelineLimitReplacesOrdinaryLimitForDrPipelines() throws Exception {
+    nodeCount = 13;
+    final OzoneConfiguration conf = new OzoneConfiguration();
+    conf.setInt(SCMDRReplicationConfig.PIPELINE_LIMIT, 1);
+    init(10, conf, testDir);
+    final RatisReplicationConfig three = RatisReplicationConfig.getInstance(ReplicationFactor.THREE);
+
+    final Pipeline drPipeline = provider.create(three, new ArrayList<>(), new ArrayList<>(), true);
+    assertTrue(drPipeline.isDrEnabled());
+    stateManager.addPipeline(drPipeline.getProtobufMessage(ClientVersion.CURRENT));
+
+    final SCMException exception = assertThrows(SCMException.class,
+        () -> provider.create(three, new ArrayList<>(), new ArrayList<>(), true));
+    assertThat(exception.getMessage()).contains("DR pipeline limit: 1");
+    assertFalse(provider.create(three, new ArrayList<>(), new ArrayList<>(), false).isDrEnabled());
+  }
+
+  @Test
+  public void testDrPipelineRequiresRatisThree() throws Exception {
+    init(1);
+    final IOException exception = assertThrows(IOException.class, () -> provider.create(
+        RatisReplicationConfig.getInstance(ReplicationFactor.ONE), new ArrayList<>(), new ArrayList<>(), true));
+    assertEquals("DR replication requires RATIS/THREE", exception.getMessage());
+  }
+
+  private int createPipelinesUntilLimit(RatisReplicationConfig replicationConfig, boolean drEnabled)
+      throws Exception {
+    for (int i = 0; i < 100; i++) {
+      final Pipeline pipeline;
+      try {
+        pipeline = provider.create(replicationConfig, new ArrayList<>(), new ArrayList<>(), drEnabled);
+      } catch (SCMException e) {
+        return i;
+      }
+      assertEquals(drEnabled, pipeline.isDrEnabled());
+      stateManager.addPipeline(pipeline.getProtobufMessage(ClientVersion.CURRENT));
+    }
+    throw new AssertionError("Pipeline limit not reached");
   }
 
   private void addPipeline(

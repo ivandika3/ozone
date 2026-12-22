@@ -27,6 +27,7 @@ import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.protocol.DatanodeDetails;
 import org.apache.hadoop.hdds.scm.SCMCommonPlacementPolicy;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationUtils;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
 import org.apache.hadoop.hdds.scm.node.NodeStatus;
@@ -68,6 +69,19 @@ public abstract class PipelineProvider<REPLICATION_CONFIG
   protected abstract Pipeline create(REPLICATION_CONFIG replicationConfig,
       List<DatanodeDetails> excludedNodes, List<DatanodeDetails> favoredNodes)
       throws IOException;
+
+  /**
+   * Creates a pipeline with the specified DR eligibility.
+   * Only the providers supporting DR override this method;
+   * an unsupported DR request must not return a non-DR pipeline.
+   *
+   * @param drEnabled true to create a DR-enabled pipeline, false to create a non-DR pipeline
+   */
+  protected Pipeline create(REPLICATION_CONFIG replicationConfig, List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, boolean drEnabled) throws IOException {
+    SCMDRReplicationUtils.validateReplicationConfig(replicationConfig, drEnabled);
+    return create(replicationConfig, excludedNodes, favoredNodes);
+  }
 
   protected abstract Pipeline create(
       REPLICATION_CONFIG replicationConfig,

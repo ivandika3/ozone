@@ -60,6 +60,9 @@ public final class NodeDecommissionMetrics implements MetricsSource {
   @Metric("Number of containers sufficiently replicated in tracked nodes.")
   private MutableGaugeLong containersSufficientlyReplicatedTotal;
 
+  @Metric("Number of containers waiting for DR in tracked nodes.")
+  private MutableGaugeLong containersWaitingForDRTotal;
+
   private MetricsRegistry registry;
 
   private Map<String, ContainerStateInWorkflow> metricsByHost;
@@ -97,6 +100,7 @@ public final class NodeDecommissionMetrics implements MetricsSource {
     containersUnderReplicatedTotal.snapshot(builder, all);
     containersUnClosedTotal.snapshot(builder, all);
     containersSufficientlyReplicatedTotal.snapshot(builder, all);
+    containersWaitingForDRTotal.snapshot(builder, all);
 
     MetricsRecordBuilder recordBuilder = builder;
     for (Map.Entry<String, ContainerStateInWorkflow> e :
@@ -114,7 +118,9 @@ public final class NodeDecommissionMetrics implements MetricsSource {
           .addGauge(ContainerStateInWorkflow.HOST_UNCLOSED_CONTAINERS,
               e.getValue().getUnclosedContainers())
           .addGauge(ContainerStateInWorkflow.HOST_START_TIME,
-              e.getValue().getStartTime());
+              e.getValue().getStartTime())
+          .addGauge(ContainerStateInWorkflow.HOST_WAITING_FOR_DR,
+              e.getValue().getWaitingForDR());
     }
     recordBuilder.endRecord();
   }
@@ -158,6 +164,14 @@ public final class NodeDecommissionMetrics implements MetricsSource {
           long numTrackedSufficientlyReplicated) {
     containersSufficientlyReplicatedTotal
         .set(numTrackedSufficientlyReplicated);
+  }
+
+  public synchronized void setContainersWaitingForDRTotal(long numTrackedWaitingForDR) {
+    containersWaitingForDRTotal.set(numTrackedWaitingForDR);
+  }
+
+  public synchronized long getContainersWaitingForDRTotal() {
+    return containersWaitingForDRTotal.value();
   }
 
   public synchronized long getDecommissioningMaintenanceNodesTotal() {
@@ -218,6 +232,12 @@ public final class NodeDecommissionMetrics implements MetricsSource {
         workflowMetrics.getUnclosedContainers();
   }
 
+  @VisibleForTesting
+  public Long getWaitingForDRByHost(String host) {
+    ContainerStateInWorkflow workflowMetrics = metricsByHost.get(host);
+    return workflowMetrics == null ? null : workflowMetrics.getWaitingForDR();
+  }
+
   /**
    * Inner class for snapshot of Datanode ContainerState in
    * Decommissioning and Maintenance mode workflow.
@@ -229,6 +249,7 @@ public final class NodeDecommissionMetrics implements MetricsSource {
     private String host = "";
     private long pipelinesWaitingToClose = 0;
     private long startTime = 0;
+    private long waitingForDR = 0;
 
     private static final MetricsInfo HOST_UNDER_REPLICATED = Interns.info(
         "UnderReplicatedDN",
@@ -255,12 +276,21 @@ public final class NodeDecommissionMetrics implements MetricsSource {
     private static final MetricsInfo HOST_START_TIME = Interns.info("StartTimeDN",
         "Time at which decommissioning was started");
 
+    private static final MetricsInfo HOST_WAITING_FOR_DR = Interns.info("WaitingForDRDN",
+        "Number of containers waiting for DR for host in decommissioning and maintenance mode");
+
     public ContainerStateInWorkflow(String host,
                                     long sufficiently,
                                     long under,
                                     long unclosed,
                                     long pipelinesToClose,
                                     long startTime) {
+      this(host, sufficiently, under, unclosed, pipelinesToClose, startTime, 0L);
+    }
+
+    public ContainerStateInWorkflow(String host, long sufficiently, long under, long unclosed,
+        long pipelinesToClose, long startTime, long waitingForDR) {
+      this.waitingForDR = waitingForDR;
       this.host = host;
       sufficientlyReplicated = sufficiently;
       underReplicatedContainers = under;
@@ -291,6 +321,10 @@ public final class NodeDecommissionMetrics implements MetricsSource {
 
     public long getStartTime() {
       return startTime;
+    }
+
+    public long getWaitingForDR() {
+      return waitingForDR;
     }
   }
 }

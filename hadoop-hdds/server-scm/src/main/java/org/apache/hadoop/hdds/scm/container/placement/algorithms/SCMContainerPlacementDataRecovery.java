@@ -81,6 +81,11 @@ public class SCMContainerPlacementDataRecovery extends SCMContainerPlacementData
     this.dataCenterManager = dataCenterManager;
   }
 
+  @Override
+  public boolean supportDR() {
+    return true;
+  }
+
   /**
    * For normal choosing without shadow.
    * 1. For sourceDC without hostDC, then fallback to policy in DataCenterAware.

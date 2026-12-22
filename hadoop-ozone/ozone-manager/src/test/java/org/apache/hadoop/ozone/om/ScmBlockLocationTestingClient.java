@@ -122,7 +122,7 @@ public class ScmBlockLocationTestingClient implements ScmBlockLocationProtocol {
   public List<AllocatedBlock> allocateBlock(long size, int num,
       ReplicationConfig config,
       String owner, ExcludeList excludeList, String clientMachine,
-      CallerContext callerContext)
+      CallerContext callerContext, boolean drEnabled)
       throws IOException {
     DatanodeDetails datanodeDetails = randomDatanodeDetails();
     Pipeline pipeline = createPipeline(datanodeDetails);

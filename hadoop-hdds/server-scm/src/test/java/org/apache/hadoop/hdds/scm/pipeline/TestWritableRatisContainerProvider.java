@@ -154,6 +154,44 @@ class TestWritableRatisContainerProvider {
         createSubject().getContainer(CONTAINER_SIZE, REPLICATION_CONFIG, OWNER, NO_EXCLUSION));
   }
 
+  @Test
+  void selectsOnlyPipelinesOfRequestedDrClass() throws Exception {
+    Pipeline nonDrPipeline = MockPipeline.createPipeline(3);
+    Pipeline drPipeline = MockPipeline.createPipeline(3).toBuilder().setDrEnabled(true).build();
+    ContainerInfo drContainer = pipelineHasContainer(drPipeline);
+    ContainerInfo nonDrContainer = pipelineHasContainer(nonDrPipeline);
+    when(pipelineManager.getPipelines(REPLICATION_CONFIG, OPEN, emptySet(), emptySet()))
+        .thenAnswer(invocation -> new ArrayList<>(asList(nonDrPipeline, drPipeline)));
+
+    assertSame(drContainer,
+        createSubject().getContainer(CONTAINER_SIZE, REPLICATION_CONFIG, OWNER, NO_EXCLUSION, null, true));
+    assertSame(nonDrContainer,
+        createSubject().getContainer(CONTAINER_SIZE, REPLICATION_CONFIG, OWNER, NO_EXCLUSION, null, false));
+    verify(pipelineManager, never()).createPipeline(REPLICATION_CONFIG);
+    verify(pipelineManager, never()).createPipeline(REPLICATION_CONFIG, true);
+  }
+
+  @Test
+  void createsDrPipelineIfNoDrPipelineFound() throws Exception {
+    Pipeline nonDrPipeline = MockPipeline.createPipeline(3);
+    Pipeline newDrPipeline = MockPipeline.createPipeline(3).toBuilder().setDrEnabled(true).build();
+    ContainerInfo drContainer = pipelineHasContainer(newDrPipeline);
+    when(pipelineManager.createPipeline(REPLICATION_CONFIG, true)).thenReturn(newDrPipeline);
+    when(pipelineManager.getPipelines(REPLICATION_CONFIG, OPEN, emptySet(), emptySet()))
+        .thenAnswer(invocation -> new ArrayList<>(singletonList(nonDrPipeline)))
+        .thenAnswer(invocation -> new ArrayList<>(asList(nonDrPipeline, newDrPipeline)));
+
+    assertSame(drContainer,
+        createSubject().getContainer(CONTAINER_SIZE, REPLICATION_CONFIG, OWNER, NO_EXCLUSION, null, true));
+    verify(pipelineManager).createPipeline(REPLICATION_CONFIG, true);
+  }
+
+  @Test
+  void rejectsDrForUnsupportedReplication() {
+    assertThrows(IOException.class, () -> createSubject().getContainer(CONTAINER_SIZE,
+        RatisReplicationConfig.getInstance(HddsProtos.ReplicationFactor.ONE), OWNER, NO_EXCLUSION, null, true));
+  }
+
   private void existingPipelines(Pipeline... pipelines) {
     existingPipelines(new ArrayList<>(asList(pipelines)));
   }

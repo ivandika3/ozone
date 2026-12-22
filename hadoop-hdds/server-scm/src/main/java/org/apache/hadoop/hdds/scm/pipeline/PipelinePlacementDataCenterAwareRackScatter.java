@@ -83,9 +83,9 @@ public class PipelinePlacementDataCenterAwareRackScatter
   protected List<DatanodeDetails> chooseDatanodesInternal(
       List<DatanodeDetails> usedNodes, List<DatanodeDetails> excludedNodes,
       List<DatanodeDetails> favoredNodes,
-      int nodesRequired, long metadataSizeRequired, long dataSizeRequired) throws SCMException {
+      int nodesRequired, long metadataSizeRequired, long dataSizeRequired, boolean drEnabled) throws SCMException {
     List<DatanodeDetails> healthyNodes = filterViableNodes(excludedNodes, usedNodes,
-        nodesRequired, metadataSizeRequired, dataSizeRequired);
+        nodesRequired, metadataSizeRequired, dataSizeRequired, drEnabled);
     List<String> shadowDcs = getShadowDataCenters(dataCenterManager);
     Node preferredDC = PlacementPolicyDataCenterAwareUtils
         .getPreferredDataCenterFromDns(favoredNodes, networkTopology);

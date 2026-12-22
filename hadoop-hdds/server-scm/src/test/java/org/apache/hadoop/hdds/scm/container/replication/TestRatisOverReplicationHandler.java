@@ -27,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyBoolean;
 import static org.mockito.Mockito.anyInt;
@@ -56,6 +57,7 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolPro
 import org.apache.hadoop.hdds.scm.PlacementPolicy;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.placement.algorithms.ContainerPlacementStatusDefault;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationTestUtil.DatanodeCommand;
 import org.apache.hadoop.hdds.scm.node.NodeStatus;
@@ -119,6 +121,33 @@ public class TestRatisOverReplicationHandler {
     // created
     testProcessing(replicas, pendingOps, getOverReplicatedHealthResult(),
         1);
+  }
+
+  @Test
+  public void testReplicasProtectedByDrAreNotDeleted() throws IOException {
+    Set<ContainerReplica> replicas = createReplicas(container.containerID(),
+        ContainerReplicaProto.State.CLOSED, 0, 0, 0, 0, 0);
+    SCMDRReplicationManager drManager = mock(SCMDRReplicationManager.class);
+    when(drManager.canDeleteReplica(any(), any(), anyBoolean())).thenReturn(false);
+    RatisOverReplicationHandler handler = new RatisOverReplicationHandler(policy, replicationManager, drManager);
+
+    handler.processAndSendCommands(replicas, Collections.emptyList(), getOverReplicatedHealthResult(), 2);
+
+    assertEquals(0, commandsSent.size());
+  }
+
+  @Test
+  public void testDrAllowsDeletionOfUnprotectedReplicas() throws IOException {
+    Set<ContainerReplica> replicas = createReplicas(container.containerID(),
+        ContainerReplicaProto.State.CLOSED, 0, 0, 0, 0, 0);
+    SCMDRReplicationManager drManager = mock(SCMDRReplicationManager.class);
+    when(drManager.canDeleteReplica(any(), any(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(2));
+    RatisOverReplicationHandler handler = new RatisOverReplicationHandler(policy, replicationManager, drManager);
+
+    handler.processAndSendCommands(replicas, Collections.emptyList(), getOverReplicatedHealthResult(), 2);
+
+    assertEquals(2, commandsSent.size());
   }
 
   /**
