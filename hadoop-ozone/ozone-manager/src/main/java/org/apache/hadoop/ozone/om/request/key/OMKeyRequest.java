@@ -22,6 +22,8 @@ import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.BlockTokenSecretP
 import static org.apache.hadoop.ozone.OzoneAcl.AclScope.ACCESS;
 import static org.apache.hadoop.ozone.OzoneAcl.AclScope.DEFAULT;
 import static org.apache.hadoop.ozone.OzoneConsts.OZONE_URI_DELIMITER;
+import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_DR_DEFAULT_ENABLED;
+import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_DR_DEFAULT_ENABLED_DEFAULT;
 import static org.apache.hadoop.ozone.om.exceptions.OMException.ResultCodes.BUCKET_NOT_FOUND;
 import static org.apache.hadoop.ozone.om.exceptions.OMException.ResultCodes.INVALID_KEY_NAME;
 import static org.apache.hadoop.ozone.om.exceptions.OMException.ResultCodes.INVALID_PART;
@@ -206,11 +208,20 @@ public abstract class OMKeyRequest extends OMClientRequest {
     return resolvedArgs;
   }
 
+  /**
+   * Returns the DR preference for new blocks of the bucket: the bucket DR override if set,
+   * otherwise the OM default. SCM only enables DR if it is also enabled in SCM.
+   */
+  protected static boolean getDrEnabled(OzoneManager ozoneManager, OmBucketInfo bucketInfo) {
+    return bucketInfo.getDrEnabled() != null ? bucketInfo.getDrEnabled()
+        : ozoneManager.getConfiguration().getBoolean(OZONE_OM_DR_DEFAULT_ENABLED, OZONE_OM_DR_DEFAULT_ENABLED_DEFAULT);
+  }
+
   /** Allocate multiple blocks using one rpc to SCM. */
   protected List<OmKeyLocationInfo> allocateBlock(
       ReplicationConfig replicationConfig, ExcludeList excludeList,
       long requestedSize, boolean shouldSortDatanodes,
-      UserInfo userInfo, OzoneManager ozoneManager)
+      UserInfo userInfo, OzoneManager ozoneManager, boolean drEnabled)
       throws IOException {
     Preconditions.checkArgument(requestedSize > 0, "requestedSize = %s <= 0", requestedSize);
     final long scmBlockSize = ozoneManager.getScmBlockSize();
@@ -254,7 +265,7 @@ public abstract class OMKeyRequest extends OMClientRequest {
     try {
       allocatedBlocks = ozoneManager.getScmClient().getBlockClient().allocateBlock(
           scmBlockSize, numBlocks, replicationConfig, ozoneManager.getOMServiceId(), excludeList, scmClientMachine,
-          remoteAddress.isEmpty() ? null : new CallerContext(remoteAddress));
+          remoteAddress.isEmpty() ? null : new CallerContext(remoteAddress), drEnabled);
     } catch (SCMException ex) {
       ozoneManager.getMetrics().incNumBlockAllocateCallFails();
       if (ex.getResult() == SCMException.ResultCodes.SAFE_MODE_EXCEPTION) {

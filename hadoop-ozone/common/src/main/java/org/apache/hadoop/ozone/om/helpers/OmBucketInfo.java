@@ -113,6 +113,11 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
    */
   private final ImmutableMap<String, String> tags;
 
+  /**
+   * DR override of the bucket, null to inherit the OM default.
+   */
+  private final Boolean drEnabled;
+
   private OmBucketInfo(Builder b) {
     super(b);
     this.volumeName = b.volumeName;
@@ -135,6 +140,7 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
     this.owner = b.owner;
     this.defaultReplicationConfig = b.defaultReplicationConfig;
     this.tags = b.tags.build();
+    this.drEnabled = b.drEnabled;
   }
 
   public static Codec<OmBucketInfo> getCodec() {
@@ -222,6 +228,13 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
    */
   public DefaultReplicationConfig getDefaultReplicationConfig() {
     return defaultReplicationConfig;
+  }
+
+  /**
+   * Returns the stored DR override, or null to inherit the OM default.
+   */
+  public Boolean getDrEnabled() {
+    return drEnabled;
   }
 
   public String getSourceVolume() {
@@ -332,6 +345,7 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
     auditMap.put(OzoneConsts.VOLUME, this.volumeName);
     auditMap.put(OzoneConsts.BUCKET, this.bucketName);
     auditMap.put(OzoneConsts.BUCKET_LAYOUT, String.valueOf(this.bucketLayout));
+    auditMap.put(OzoneConsts.DR_ENABLED, String.valueOf(this.drEnabled));
     auditMap.put(OzoneConsts.GDPR_FLAG,
         getMetadata().get(OzoneConsts.GDPR_FLAG));
     auditMap.put(OzoneConsts.ACLS,
@@ -393,7 +407,8 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
         .setBucketLayout(bucketLayout)
         .setOwner(owner)
         .setDefaultReplicationConfig(defaultReplicationConfig)
-        .setTags(tags);
+        .setTags(tags)
+        .setDrEnabled(drEnabled);
   }
 
   /**
@@ -418,6 +433,7 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
         .setBucketLayout(source.getBucketLayout())
         .setDefaultReplicationConfig(source.getDefaultReplicationConfig())
         .setTags(source.getTags())
+        .setDrEnabled(source.getDrEnabled())
         .addAllMetadata(source.getMetadata())
         .build();
   }
@@ -446,6 +462,7 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
     private final MapBuilder<String, String> tags;
     private long snapshotUsedBytes;
     private long snapshotUsedNamespace;
+    private Boolean drEnabled;
 
     public Builder() {
       acls = AclListBuilder.empty();
@@ -594,6 +611,11 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
       return this;
     }
 
+    public Builder setDrEnabled(Boolean enabled) {
+      this.drEnabled = enabled;
+      return this;
+    }
+
     public Builder setTags(Map<String, String> tagMap) {
       if (tagMap != null) {
         this.tags.set(tagMap);
@@ -656,6 +678,9 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
     }
     if (owner != null) {
       bib.setOwner(owner);
+    }
+    if (drEnabled != null) {
+      bib.setDrEnabled(drEnabled);
     }
     return bib.build();
   }
@@ -728,6 +753,9 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
     }
     if (bucketInfo.hasOwner()) {
       obib.setOwner(bucketInfo.getOwner());
+    }
+    if (bucketInfo.hasDrEnabled()) {
+      obib.setDrEnabled(bucketInfo.getDrEnabled());
     }
     return obib;
   }
@@ -802,7 +830,8 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
         Objects.equals(bekInfo, that.bekInfo) &&
         Objects.equals(owner, that.owner) &&
         Objects.equals(defaultReplicationConfig, that.defaultReplicationConfig) &&
-        Objects.equals(tags, that.tags);
+        Objects.equals(tags, that.tags) &&
+        Objects.equals(drEnabled, that.drEnabled);
   }
 
   @Override
@@ -835,6 +864,7 @@ public final class OmBucketInfo extends WithObjectID implements Auditable, CopyO
         ", owner=" + owner +
         ", defaultReplicationConfig=" + defaultReplicationConfig +
         ", tags=" + tags +
+        ", drEnabled=" + drEnabled +
         '}';
   }
 }

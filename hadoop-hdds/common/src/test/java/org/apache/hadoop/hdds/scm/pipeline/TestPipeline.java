@@ -318,6 +318,22 @@ public class TestPipeline {
   }
 
   @Test
+  void testCopyForReadFromDRNode() throws IOException {
+    DatanodeDetails drNode = randomDatanodeDetails();
+    Pipeline subject = MockPipeline.createRatisPipeline().toBuilder()
+        .setDRNodes(singletonList(drNode))
+        .build();
+
+    Pipeline drCopy = subject.copyForReadFromNode(drNode);
+    assertEquals(singletonList(drNode), drCopy.getNodes());
+    assertEquals(emptyList(), drCopy.getDRNodes());
+
+    // A single node read from a source member must not fall back to the DR replica.
+    Pipeline sourceCopy = subject.copyForReadFromNode(subject.getFirstNode());
+    assertEquals(emptyList(), sourceCopy.getDRNodes());
+  }
+
+  @Test
   void testCopyForReadFromNodeRejectsUnknownNode() {
     Pipeline subject = MockPipeline.createRatisPipeline();
     assertThrows(IllegalStateException.class, () -> subject.copyForReadFromNode(randomDatanodeDetails()));

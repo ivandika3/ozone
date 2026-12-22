@@ -565,11 +565,16 @@ public final class Pipeline {
         .build();
   }
 
+  /**
+   * Returns a single node read pipeline for the given pipeline member or DR replica node.
+   */
   public Pipeline copyForReadFromNode(DatanodeDetails node) {
-    Preconditions.assertTrue(nodeStatus.containsKey(node), () -> node + " is not part of the pipeline " + id.getId());
+    Preconditions.assertTrue(nodeStatus.containsKey(node) || drNodes.contains(node),
+        () -> node + " is not part of the pipeline " + id.getId());
 
     return toBuilder()
         .setNodes(Collections.singletonList(node))
+        .setDRNodes(Collections.emptyList())
         .setReplicaIndexes(Collections.singletonMap(node, getReplicaIndex(node)))
         .setReplicationConfig(StandaloneReplicationConfig.getInstance(HddsProtos.ReplicationFactor.ONE))
         .build();

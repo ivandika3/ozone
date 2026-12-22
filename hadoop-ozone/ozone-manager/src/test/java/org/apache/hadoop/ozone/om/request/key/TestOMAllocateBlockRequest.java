@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -59,8 +60,10 @@ import org.apache.hadoop.hdds.scm.pipeline.PipelineID;
 import org.apache.hadoop.ipc_.Server;
 import org.apache.hadoop.ozone.OzoneConsts;
 import org.apache.hadoop.ozone.om.KeyManager;
+import org.apache.hadoop.ozone.om.OMConfigKeys;
 import org.apache.hadoop.ozone.om.exceptions.OMException;
 import org.apache.hadoop.ozone.om.helpers.BucketLayout;
+import org.apache.hadoop.ozone.om.helpers.OmBucketInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyInfo;
 import org.apache.hadoop.ozone.om.helpers.OmKeyLocationInfo;
 import org.apache.hadoop.ozone.om.request.OMRequestTestUtils;
@@ -72,6 +75,8 @@ import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMReque
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.UserInfo;
 import org.apache.hadoop.security.UserGroupInformation;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
@@ -109,12 +114,12 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
 
   private IOException allocateBlockWithScmFailure(SCMException cause) throws Exception {
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), anyString(), any())).thenThrow(cause);
+        anyString(), any(ExcludeList.class), anyString(), any(), anyBoolean())).thenThrow(cause);
 
     OMAllocateBlockRequest request = getOmAllocateBlockRequest(createAllocateBlockRequest());
     return assertThrows(IOException.class,
         () -> request.allocateBlock(replicationConfig, new ExcludeList(), scmBlockSize, false,
-            UserInfo.newBuilder().build(), ozoneManager));
+            UserInfo.newBuilder().build(), ozoneManager, false));
   }
 
   @Test
@@ -313,10 +318,25 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
 
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     verify(scmBlockLocationProtocol).allocateBlock(anyLong(), anyInt(), any(),
-        any(), any(), clientMachine.capture(), any());
+        any(), any(), clientMachine.capture(), any(), anyBoolean());
     assertEquals("1.2.3.4", clientMachine.getValue());
     verify(mockKeyManager, never()).resolveClientForWrite(anyString(), any());
     verify(mockKeyManager, never()).sortDatanodesForWrite(any(), anyString(), any(), any());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true, false, true", "false, true, false", ", false, false", ", true, true"})
+  public void testAllocateBlockSendsBucketDrPreferenceToScm(Boolean bucketDrEnabled, boolean omDefault,
+      boolean expected) throws Exception {
+    ozoneManager.getConfiguration().setBoolean(OMConfigKeys.OZONE_OM_DR_DEFAULT_ENABLED, omDefault);
+    when(ozoneManager.getBucketInfo(anyString(), anyString())).thenReturn(
+        new OmBucketInfo.Builder().setVolumeName("").setBucketName("").setDrEnabled(bucketDrEnabled).build());
+
+    OMAllocateBlockRequest request = getOmAllocateBlockRequest(createAllocateBlockRequest());
+    request.preExecute(ozoneManager);
+
+    verify(scmBlockLocationProtocol).allocateBlock(anyLong(), anyInt(), any(),
+        any(), any(), anyString(), any(), eq(expected));
   }
 
   @Test
@@ -337,7 +357,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
 
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     verify(scmBlockLocationProtocol).allocateBlock(anyLong(), anyInt(), any(),
-        any(), any(), clientMachine.capture(), any());
+        any(), any(), clientMachine.capture(), any(), anyBoolean());
     assertEquals("", clientMachine.getValue());
   }
 
@@ -353,7 +373,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
 
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     verify(scmBlockLocationProtocol).allocateBlock(anyLong(), anyInt(), any(),
-        any(), any(), clientMachine.capture(), any());
+        any(), any(), clientMachine.capture(), any(), anyBoolean());
     assertEquals("1.2.3.4", clientMachine.getValue());
     verify(mockKeyManager, never()).resolveClientForWrite(anyString(), any());
     verify(mockKeyManager, never()).sortDatanodesForWrite(any(), anyString(), any(), any());
@@ -382,7 +402,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
         .setContainerBlockID(new ContainerBlockID(CONTAINER_ID, LOCAL_ID)).build();
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), clientMachine.capture(), any()))
+        anyString(), any(ExcludeList.class), clientMachine.capture(), any(), anyBoolean()))
         .thenReturn(Collections.singletonList(block));
 
     KeyManager mockKeyManager = mock(KeyManager.class);
@@ -394,7 +414,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
     OMAllocateBlockRequest request = getOmAllocateBlockRequest(createAllocateBlockRequest());
     List<OmKeyLocationInfo> locations = request.allocateBlock(replicationConfig,
         new ExcludeList(), scmBlockSize, true,
-        UserInfo.newBuilder().setRemoteAddress("1.2.3.4").build(), ozoneManager);
+        UserInfo.newBuilder().setRemoteAddress("1.2.3.4").build(), ozoneManager, false);
 
     assertEquals("1.2.3.4", clientMachine.getValue());
     verify(mockKeyManager, times(1)).resolveClientForWrite(eq("1.2.3.4"), any());
@@ -436,7 +456,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
         .setContainerBlockID(new ContainerBlockID(CONTAINER_ID + 1, LOCAL_ID + 1)).build();
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), clientMachine.capture(), any()))
+        anyString(), any(ExcludeList.class), clientMachine.capture(), any(), anyBoolean()))
         .thenReturn(Arrays.asList(block1, block2));
 
     Node client = mock(Node.class);
@@ -451,7 +471,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
     OMAllocateBlockRequest request = getOmAllocateBlockRequest(createAllocateBlockRequest());
     List<OmKeyLocationInfo> locations = request.allocateBlock(replicationConfig,
         new ExcludeList(), 2 * scmBlockSize, true,
-        UserInfo.newBuilder().setRemoteAddress("1.2.3.4").build(), ozoneManager);
+        UserInfo.newBuilder().setRemoteAddress("1.2.3.4").build(), ozoneManager, false);
 
     assertEquals(2, locations.size());
     // OM sorts, so SCM is told not to.
@@ -478,7 +498,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
     AllocatedBlock.Builder blockBuilder =
         new AllocatedBlock.Builder().setPipeline(pipeline);
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), anyString(), any())).thenAnswer(inv -> {
+        anyString(), any(ExcludeList.class), anyString(), any(), anyBoolean())).thenAnswer(inv -> {
           int num = inv.getArgument(1);
           List<AllocatedBlock> blocks = new ArrayList<>(num);
           for (int i = 0; i < num; i++) {
@@ -505,7 +525,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
     // requestedSize spans two scmBlockSize blocks on the same pipeline.
     List<OmKeyLocationInfo> locations = request.allocateBlock(replicationConfig,
         new ExcludeList(), 2 * scmBlockSize, true,
-        UserInfo.newBuilder().setRemoteAddress("1.2.3.4").build(), ozoneManager);
+        UserInfo.newBuilder().setRemoteAddress("1.2.3.4").build(), ozoneManager, false);
 
     // Sorted once for the shared pipeline...
     verify(mockKeyManager, times(1)).resolveClientForWrite(eq("1.2.3.4"), any());
@@ -537,7 +557,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
         .setContainerBlockID(new ContainerBlockID(CONTAINER_ID, LOCAL_ID)).build();
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), clientMachine.capture(), any()))
+        anyString(), any(ExcludeList.class), clientMachine.capture(), any(), anyBoolean()))
         .thenReturn(Collections.singletonList(block));
 
     KeyManager mockKeyManager = mock(KeyManager.class);
@@ -549,7 +569,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
         getOmAllocateBlockRequest(createAllocateBlockRequest());
     List<OmKeyLocationInfo> locations = request.allocateBlock(replicationConfig,
         new ExcludeList(), scmBlockSize, true,
-        UserInfo.newBuilder().setRemoteAddress("").build(), ozoneManager);
+        UserInfo.newBuilder().setRemoteAddress("").build(), ozoneManager, false);
 
     assertEquals("", clientMachine.getValue());
     verify(mockKeyManager, never()).resolveClientForWrite(anyString(), any());

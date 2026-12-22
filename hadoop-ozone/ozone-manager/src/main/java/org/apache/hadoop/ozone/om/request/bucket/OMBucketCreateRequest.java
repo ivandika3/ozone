@@ -160,6 +160,11 @@ public class OMBucketCreateRequest extends OMClientRequest {
           OMException.ResultCodes.INVALID_REQUEST);
     }
 
+    if (hasSourceBucket && bucketInfo.hasDrEnabled()) {
+      throw new OMException("DR overrides cannot be set on bucket links",
+          OMException.ResultCodes.INVALID_REQUEST);
+    }
+
     if (bucketInfo.hasDefaultReplicationConfig()) {
       DefaultReplicationConfig drc = OzoneConfigUtil.toDefaultReplicationConfig(
           bucketInfo.getDefaultReplicationConfig());

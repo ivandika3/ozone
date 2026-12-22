@@ -29,6 +29,7 @@ import org.apache.hadoop.hdds.protocol.StorageType;
 import org.apache.hadoop.ozone.OzoneAcl;
 import org.apache.hadoop.ozone.OzoneConsts;
 import org.apache.hadoop.ozone.om.helpers.BucketLayout;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DROption;
 
 /**
  * This class encapsulates the arguments that are
@@ -79,6 +80,11 @@ public final class BucketArgs {
    */
   private final BucketLayout bucketLayout;
 
+  /**
+   * DR override of the bucket, null to inherit the OM default.
+   */
+  private final DROption drOption;
+
   private BucketArgs(Builder b) {
     acls = b.acls == null ? ImmutableList.of() : ImmutableList.copyOf(b.acls);
     versioning = b.versioning;
@@ -93,6 +99,7 @@ public final class BucketArgs {
     bucketLayout = b.bucketLayout;
     owner = b.owner;
     defaultReplicationConfig = b.defaultReplicationConfig;
+    drOption = b.drOption;
   }
 
   /**
@@ -201,6 +208,13 @@ public final class BucketArgs {
   }
 
   /**
+   * Returns the DR override of the bucket, or null to inherit the OM default.
+   */
+  public DROption getDrOption() {
+    return drOption;
+  }
+
+  /**
    * Builder for OmBucketInfo.
    */
   public static class Builder {
@@ -217,6 +231,7 @@ public final class BucketArgs {
     private BucketLayout bucketLayout;
     private String owner;
     private DefaultReplicationConfig defaultReplicationConfig;
+    private DROption drOption;
 
     public Builder() {
       quotaInBytes = OzoneConsts.QUOTA_RESET;
@@ -295,6 +310,11 @@ public final class BucketArgs {
     public BucketArgs.Builder setDefaultReplicationConfig(
         DefaultReplicationConfig defaultReplConfig) {
       defaultReplicationConfig = defaultReplConfig;
+      return this;
+    }
+
+    public BucketArgs.Builder setDrOption(DROption option) {
+      drOption = option;
       return this;
     }
 

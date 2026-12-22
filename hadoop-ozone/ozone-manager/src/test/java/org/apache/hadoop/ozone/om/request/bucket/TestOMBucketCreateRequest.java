@@ -153,6 +153,45 @@ public class TestOMBucketCreateRequest extends BucketRequestTests {
 
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testCreateBucketWithDrOverride(boolean drEnabled) throws Exception {
+    String volumeName = UUID.randomUUID().toString();
+    String bucketName = UUID.randomUUID().toString();
+
+    OMBucketCreateRequest omBucketCreateRequest =
+        doPreExecute(newBucketInfoBuilder(bucketName, volumeName).setDrEnabled(drEnabled));
+    doValidateAndUpdateCache(volumeName, bucketName, omBucketCreateRequest.getOmRequest());
+
+    assertEquals(drEnabled,
+        omMetadataManager.getBucketTable().get(omMetadataManager.getBucketKey(volumeName, bucketName)).getDrEnabled());
+  }
+
+  @Test
+  public void testCreateBucketWithoutDrOverride() throws Exception {
+    String volumeName = UUID.randomUUID().toString();
+    String bucketName = UUID.randomUUID().toString();
+
+    OMBucketCreateRequest omBucketCreateRequest = doPreExecute(volumeName, bucketName);
+    doValidateAndUpdateCache(volumeName, bucketName, omBucketCreateRequest.getOmRequest());
+
+    assertNull(
+        omMetadataManager.getBucketTable().get(omMetadataManager.getBucketKey(volumeName, bucketName)).getDrEnabled());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testDrOverrideRejectedForBucketLink(boolean drEnabled) {
+    OzoneManagerProtocolProtos.BucketInfo.Builder bucketInfo = newBucketInfoBuilder("link", "volume")
+        .setDrEnabled(drEnabled)
+        .setSourceVolume("source-volume")
+        .setSourceBucket("source-bucket");
+
+    OMException e = assertThrows(OMException.class,
+        () -> new OMBucketCreateRequest(newCreateBucketRequest(bucketInfo).build()).preExecute(ozoneManager));
+    assertEquals(OMException.ResultCodes.INVALID_REQUEST, e.getResult());
+  }
+
   @Test
   public void testNewBucketIgnoresUsageCountersFromRequest() throws Exception {
     String volumeName = UUID.randomUUID().toString();

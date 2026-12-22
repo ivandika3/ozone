@@ -5229,6 +5229,17 @@
     </description>
   </property>
   <property>
+    <name>ozone.om.dr.default.enabled</name>
+    <value>false</value>
+    <tag>OZONE, OM</tag>
+    <description>
+      DR allocation preference for buckets without an explicit DR override.
+      Explicit bucket overrides take precedence. Reconfigure every OM HA
+      member consistently and persist this setting in their configuration
+      files. SCM must also enable DR; existing blocks are not migrated.
+    </description>
+  </property>
+  <property>
     <name>ozone.om.max.buckets</name>
     <value>100000</value>
     <tag>OZONE, OM</tag>

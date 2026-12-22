@@ -74,6 +74,7 @@ import org.apache.hadoop.ozone.om.helpers.TenantUserInfoValue;
 import org.apache.hadoop.ozone.om.helpers.TenantUserList;
 import org.apache.hadoop.ozone.om.protocol.OzoneManagerProtocol;
 import org.apache.hadoop.ozone.om.protocol.S3Auth;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DROption;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMRoleInfo;
 import org.apache.hadoop.ozone.security.OzoneTokenIdentifier;
 import org.apache.hadoop.ozone.security.acl.OzoneObj;
@@ -1477,6 +1478,18 @@ public interface ClientProtocol {
    */
   void setReplicationConfig(String volumeName, String bucketName,
       ReplicationConfig replicationConfig) throws IOException;
+
+  /**
+   * Set or unset the bucket DR override.
+   *
+   * @param volumeName Name of the Volume.
+   * @param bucketName Name of the Bucket.
+   * @param option     DR_ENABLED, DR_DISABLED, or DR_UNSET to inherit the OM default.
+   * @throws IOException
+   */
+  default void setBucketDR(String volumeName, String bucketName, DROption option) throws IOException {
+    throw new UnsupportedOperationException("Bucket DR overrides are not supported");
+  }
 
   /**
    * Set Bucket Encryption Key (BEK).

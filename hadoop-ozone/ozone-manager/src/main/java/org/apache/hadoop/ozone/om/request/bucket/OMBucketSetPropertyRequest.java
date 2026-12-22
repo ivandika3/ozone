@@ -53,6 +53,7 @@ import org.apache.hadoop.ozone.om.response.bucket.OMBucketSetPropertyResponse;
 import org.apache.hadoop.ozone.om.upgrade.OMLayoutFeature;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketArgs;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DROption;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.SetBucketPropertyRequest;
@@ -220,6 +221,23 @@ public class OMBucketSetPropertyRequest extends OMClientRequest {
       BucketEncryptionKeyInfo bek = omBucketArgs.getBucketEncryptionKeyInfo();
       if (bek != null && bek.getKeyName() != null) {
         bucketInfoBuilder.setBucketEncryptionKey(bek);
+      }
+
+      DROption drOption = omBucketArgs.getDrOption();
+      if (drOption != null) {
+        switch (drOption) {
+        case DR_ENABLED:
+          bucketInfoBuilder.setDrEnabled(true);
+          break;
+        case DR_DISABLED:
+          bucketInfoBuilder.setDrEnabled(false);
+          break;
+        case DR_UNSET:
+          bucketInfoBuilder.setDrEnabled(null);
+          break;
+        default:
+          throw new OMException("Invalid bucket DR option " + drOption, OMException.ResultCodes.INVALID_REQUEST);
+        }
       }
 
       omBucketInfo = bucketInfoBuilder.build();

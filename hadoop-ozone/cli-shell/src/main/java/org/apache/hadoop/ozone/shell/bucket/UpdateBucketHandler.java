@@ -20,7 +20,10 @@ package org.apache.hadoop.ozone.shell.bucket;
 import java.io.IOException;
 import org.apache.hadoop.ozone.client.OzoneBucket;
 import org.apache.hadoop.ozone.client.OzoneClient;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DROption;
+import org.apache.hadoop.ozone.shell.BucketDROptions;
 import org.apache.hadoop.ozone.shell.OzoneAddress;
+import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 
@@ -34,6 +37,9 @@ public class UpdateBucketHandler extends BucketHandler {
   @Option(names = {"--user", "-u"},
       description = "Owner of the bucket to set")
   private String ownerName;
+
+  @CommandLine.Mixin
+  private BucketDROptions drOptions;
 
   @Override
   protected void execute(OzoneClient client, OzoneAddress address)
@@ -50,6 +56,11 @@ public class UpdateBucketHandler extends BucketHandler {
         out().format("Bucket '%s' owner is already '%s'. Unchanged.%n",
             volumeName + "/" + bucketName, ownerName);
       }
+    }
+
+    DROption drOption = drOptions.getDrOption();
+    if (drOption != null) {
+      bucket.setDrOption(drOption);
     }
 
     OzoneBucket updatedBucket = client.getObjectStore().getVolume(volumeName)

@@ -26,6 +26,7 @@ import org.apache.hadoop.hdds.protocol.StorageType;
 import org.apache.hadoop.ozone.OzoneConsts;
 import org.apache.hadoop.ozone.audit.Auditable;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketArgs;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DROption;
 import org.apache.hadoop.ozone.protocolPB.OMPBHelper;
 
 /**
@@ -67,6 +68,10 @@ public final class OmBucketArgs extends WithMetadata implements Auditable {
    * Tags for S3 bucket tagging RPC.
    */
   private final ImmutableMap<String, String> tags;
+  /**
+   * DR override update, null if unchanged.
+   */
+  private final DROption drOption;
 
   private OmBucketArgs(Builder b) {
     super(b);
@@ -82,6 +87,7 @@ public final class OmBucketArgs extends WithMetadata implements Auditable {
     this.quotaInNamespace = quotaInNamespaceSet ? b.quotaInNamespace : OzoneConsts.QUOTA_RESET;
     this.bekInfo = b.bekInfo;
     this.tags = b.tags.build();
+    this.drOption = b.drOption;
   }
 
   /**
@@ -167,6 +173,13 @@ public final class OmBucketArgs extends WithMetadata implements Auditable {
   }
 
   /**
+   * Returns the DR override update, or null if unchanged.
+   */
+  public DROption getDrOption() {
+    return drOption;
+  }
+
+  /**
    * Tags supplied for bucket tagging operations; never null (may be empty).
    */
   public Map<String, String> getTags() {
@@ -186,6 +199,9 @@ public final class OmBucketArgs extends WithMetadata implements Auditable {
     Map<String, String> auditMap = new LinkedHashMap<>();
     auditMap.put(OzoneConsts.VOLUME, this.volumeName);
     auditMap.put(OzoneConsts.BUCKET, this.bucketName);
+    if (drOption != null) {
+      auditMap.put("drOption", drOption.toString());
+    }
     auditMap.put(OzoneConsts.GDPR_FLAG,
         getMetadata().get(OzoneConsts.GDPR_FLAG));
     auditMap.put(OzoneConsts.IS_VERSION_ENABLED,
@@ -236,6 +252,7 @@ public final class OmBucketArgs extends WithMetadata implements Auditable {
     private DefaultReplicationConfig defaultReplicationConfig;
     private String ownerName;
     private final MapBuilder<String, String> tags;
+    private DROption drOption;
 
     /**
      * Constructs a builder.
@@ -303,6 +320,11 @@ public final class OmBucketArgs extends WithMetadata implements Auditable {
       return this;
     }
 
+    public Builder setDrOption(DROption option) {
+      this.drOption = option;
+      return this;
+    }
+
     public Builder addAllTags(Map<String, String> tagMap) {
       if (tagMap != null) {
         this.tags.putAll(tagMap);
@@ -364,6 +386,9 @@ public final class OmBucketArgs extends WithMetadata implements Auditable {
     if (!tags.isEmpty()) {
       builder.addAllTags(KeyValueUtil.toProtobuf(tags));
     }
+    if (drOption != null) {
+      builder.setDrOption(drOption);
+    }
 
     return builder.build();
   }
@@ -386,6 +411,9 @@ public final class OmBucketArgs extends WithMetadata implements Auditable {
     }
     if (bucketArgs.hasOwnerName()) {
       builder.setOwnerName(bucketArgs.getOwnerName());
+    }
+    if (bucketArgs.hasDrOption()) {
+      builder.setDrOption(bucketArgs.getDrOption());
     }
 
     if (bucketArgs.hasDefaultReplicationConfig()) {

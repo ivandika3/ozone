@@ -28,6 +28,7 @@ import org.apache.hadoop.ozone.client.OzoneBucket;
 import org.apache.hadoop.ozone.client.OzoneClient;
 import org.apache.hadoop.ozone.client.OzoneVolume;
 import org.apache.hadoop.ozone.om.helpers.BucketLayout;
+import org.apache.hadoop.ozone.shell.BucketDROptions;
 import org.apache.hadoop.ozone.shell.OzoneAddress;
 import org.apache.hadoop.ozone.shell.SetSpaceQuotaOptions;
 import org.apache.hadoop.ozone.shell.ShellReplicationOptions;
@@ -68,6 +69,9 @@ public class CreateBucketHandler extends BucketHandler {
   @CommandLine.Mixin
   private SetSpaceQuotaOptions quotaOptions;
 
+  @CommandLine.Mixin
+  private BucketDROptions drOptions;
+
   /**
    * Executes create bucket.
    */
@@ -81,7 +85,7 @@ public class CreateBucketHandler extends BucketHandler {
 
     BucketArgs.Builder bb =
         new BucketArgs.Builder().setStorageType(StorageType.DEFAULT)
-            .setVersioning(false).setOwner(ownerName);
+            .setVersioning(false).setOwner(ownerName).setDrOption(drOptions.getDrOption());
     if (allowedBucketLayout != null) {
       bb.setBucketLayout(allowedBucketLayout);
     }
