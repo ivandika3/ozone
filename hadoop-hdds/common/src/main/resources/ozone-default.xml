@@ -984,6 +984,29 @@
     </description>
   </property>
   <property>
+    <name>ozone.scm.container.placement.dcflow.source.dc</name>
+    <value/>
+    <tag>OZONE, SCM, MANAGEMENT</tag>
+    <description>
+      The data center whose containers are migrated away when
+      org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementDcFlow is used as
+      ozone.scm.container.placement.impl. New replicas of containers involving this data center are placed in
+      ozone.scm.container.placement.dcflow.target.dc, and the Container Balancer moves CLOSED containers from
+      this data center to the target data center. Required by SCMContainerPlacementDcFlow and
+      DcFlowPipelineChoosePolicy.
+    </description>
+  </property>
+  <property>
+    <name>ozone.scm.container.placement.dcflow.target.dc</name>
+    <value/>
+    <tag>OZONE, SCM, MANAGEMENT</tag>
+    <description>
+      The data center that receives the containers migrated from ozone.scm.container.placement.dcflow.source.dc
+      when org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementDcFlow is used as
+      ozone.scm.container.placement.impl. Required by SCMContainerPlacementDcFlow and DcFlowPipelineChoosePolicy.
+    </description>
+  </property>
+  <property>
     <name>ozone.scm.pipeline.owner.container.count</name>
     <value>3</value>
     <tag>OZONE, SCM, PIPELINE</tag>

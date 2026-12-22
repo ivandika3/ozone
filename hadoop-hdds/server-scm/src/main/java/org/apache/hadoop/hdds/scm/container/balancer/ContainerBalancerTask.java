@@ -20,6 +20,7 @@ package org.apache.hadoop.hdds.scm.container.balancer;
 import static java.time.OffsetDateTime.now;
 import static org.apache.hadoop.hdds.HddsConfigKeys.HDDS_NODE_REPORT_INTERVAL;
 import static org.apache.hadoop.hdds.HddsConfigKeys.HDDS_NODE_REPORT_INTERVAL_DEFAULT;
+import static org.apache.hadoop.hdds.scm.net.NetConstants.PATH_SEPARATOR_STR;
 import static org.apache.hadoop.util.StringUtils.byteDesc;
 
 import com.google.common.annotations.VisibleForTesting;
@@ -93,6 +94,7 @@ public class ContainerBalancerTask implements Runnable {
   private final List<DatanodeUsageInfo> underUtilizedNodes;
   private Set<String> excludeNodes;
   private Set<String> includeNodes;
+  private Set<String> includeDataCenters;
   private ContainerBalancerConfiguration config;
   private ContainerBalancerMetrics metrics;
   private final ContainerMoveFailureTracker moveFailureTracker;
@@ -554,12 +556,33 @@ public class ContainerBalancerTask implements Runnable {
 
     this.excludeNodes = config.getExcludeNodes();
     this.includeNodes = config.getIncludeNodes();
+    this.includeDataCenters = config.getIncludeDataCenters();
     // include/exclude nodes from balancing according to configs
     datanodeUsageInfos.removeIf(datanodeUsageInfo -> shouldExcludeDatanode(
         datanodeUsageInfo.getDatanodeDetails()));
 
     this.totalNodesInCluster = datanodeUsageInfos.size();
 
+    if (!identifyUnbalancedNodes(datanodeUsageInfos)) {
+      return false;
+    }
+
+    selectionCriteria = new ContainerBalancerSelectionCriteria(config,
+        nodeManager, replicationManager, containerManager, findSourceStrategy,
+        containerToSourceMap, excludeContainersNotFound);
+    return true;
+  }
+
+  /**
+   * Identifies the potential sources (over-utilized nodes) and the potential
+   * targets (under-utilized nodes) of this iteration, together with the
+   * utilization limits they must respect.
+   *
+   * @param datanodeUsageInfos healthy, in-service datanodes that are included
+   *                           in balancing, sorted from most to least used
+   * @return true if there are datanodes to balance, otherwise false
+   */
+  protected boolean identifyUnbalancedNodes(List<DatanodeUsageInfo> datanodeUsageInfos) {
     double clusterAvgUtilisation = calculateAvgUtilization(datanodeUsageInfos);
     if (LOG.isDebugEnabled()) {
       LOG.debug("Average utilization of the cluster is {}", clusterAvgUtilisation);
@@ -635,11 +658,34 @@ public class ContainerBalancerTask implements Runnable {
             entry.getDatanodeDetails().getID());
       });
     }
-
-    selectionCriteria = new ContainerBalancerSelectionCriteria(config,
-        nodeManager, replicationManager, containerManager, findSourceStrategy,
-        containerToSourceMap, excludeContainersNotFound);
     return true;
+  }
+
+  /**
+   * Sets the potential sources and targets of this iteration and the
+   * utilization limits they must respect, for subclasses that do not select
+   * them based on over- and under-utilization.
+   */
+  protected final void setPotentialSourcesAndTargets(List<DatanodeUsageInfo> sources,
+      List<DatanodeUsageInfo> targets, double sourceLowerLimit, double targetUpperLimit) {
+    overUtilizedNodes.addAll(sources);
+    underUtilizedNodes.addAll(targets);
+    this.lowerLimit = sourceLowerLimit;
+    this.upperLimit = targetUpperLimit;
+  }
+
+  /**
+   * Sets the reason why the current iteration could not be initialized.
+   */
+  protected final void setInitializationFailureDetail(String detail) {
+    this.lastInitializationFailureDetail = detail;
+  }
+
+  /**
+   * Replaces the strategy used to find a target for a source datanode.
+   */
+  protected final void setFindTargetStrategy(FindTargetStrategy findTargetStrategy) {
+    this.findTargetStrategy = Objects.requireNonNull(findTargetStrategy, "findTargetStrategy");
   }
 
   private boolean isValidSCMState() {
@@ -1177,7 +1223,24 @@ public class ContainerBalancerTask implements Runnable {
    * @return true if Datanode should be excluded, else false
    */
   private boolean shouldExcludeDatanode(DatanodeDetails datanode) {
-    return ContainerBalancer.shouldExcludeDatanode(datanode, excludeNodes, includeNodes);
+    return ContainerBalancer.shouldExcludeDatanode(datanode, excludeNodes, includeNodes) ||
+        !isInIncludedDataCenters(datanode);
+  }
+
+  /**
+   * Consults the configuration {@link ContainerBalancerTask#includeDataCenters}.
+   * @param datanode DatanodeDetails to check
+   * @return true if no data center is configured or the Datanode is located
+   * in one of the configured data centers, else false
+   */
+  private boolean isInIncludedDataCenters(DatanodeDetails datanode) {
+    if (includeDataCenters.isEmpty()) {
+      return true;
+    }
+    String location = datanode.getNetworkLocation();
+    return location != null && includeDataCenters.stream()
+        .map(dataCenter -> PATH_SEPARATOR_STR + dataCenter)
+        .anyMatch(path -> location.equals(path) || location.startsWith(path + PATH_SEPARATOR_STR));
   }
 
   /**

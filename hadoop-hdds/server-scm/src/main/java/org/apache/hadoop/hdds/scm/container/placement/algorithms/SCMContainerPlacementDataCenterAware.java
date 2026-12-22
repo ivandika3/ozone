@@ -183,7 +183,7 @@ public class SCMContainerPlacementDataCenterAware
     // We have a network topology so calculate if it is satisfied or not.
     int numRacks = 1;
     final int maxLevel = getNetworkTopology().getMaxLevel();
-    Node preferredDataCenter = getPreferredDataCenter(dns);
+    Node preferredDataCenter = getDataCenterToValidate(dns);
     Node preferredScopeNode = preferredDataCenter == null ?
         getNetworkTopology().getNode(NetConstants.ROOT) : preferredDataCenter;
     // The leaf nodes are all at max level, so the number of nodes at
@@ -209,6 +209,15 @@ public class SCMContainerPlacementDataCenterAware
     return new ContainerPlacementStatusWithScope(
         (int)currentRackCount, requiredRacks, numRacks,
         preferredScopeNode.getNetworkFullPath(), (int)dnsUnderScope, replicas);
+  }
+
+  /**
+   * Returns the data center that all replicas are expected to be in when
+   * validating the placement of the given replicas, or null to validate
+   * the rack placement across the whole cluster.
+   */
+  protected Node getDataCenterToValidate(List<DatanodeDetails> dns) {
+    return getPreferredDataCenter(dns);
   }
 
   protected List<DatanodeDetails> toInsideDatanodeDetails(

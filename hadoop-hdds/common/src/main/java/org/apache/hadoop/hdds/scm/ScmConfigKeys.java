@@ -384,6 +384,10 @@ public final class ScmConfigKeys {
   public static final String OZONE_SCM_CONTAINER_PLACEMENT_RACK_SCATTER_CAPACITY_AWARE_ENABLED =
       "ozone.scm.container.placement.rack.scatter.capacity.aware.enabled";
   public static final boolean OZONE_SCM_CONTAINER_PLACEMENT_RACK_SCATTER_CAPACITY_AWARE_ENABLED_DEFAULT = false;
+  public static final String OZONE_SCM_CONTAINER_PLACEMENT_DCFLOW_SOURCE_DC =
+      "ozone.scm.container.placement.dcflow.source.dc";
+  public static final String OZONE_SCM_CONTAINER_PLACEMENT_DCFLOW_TARGET_DC =
+      "ozone.scm.container.placement.dcflow.target.dc";
 
   public static final String OZONE_SCM_PIPELINE_OWNER_CONTAINER_COUNT =
       "ozone.scm.pipeline.owner.container.count";

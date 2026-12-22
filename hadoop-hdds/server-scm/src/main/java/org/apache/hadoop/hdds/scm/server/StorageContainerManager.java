@@ -852,9 +852,9 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
 
     ScmConfig scmConfig = conf.getObject(ScmConfig.class);
     pipelineChoosePolicy = PipelineChoosePolicyFactory
-        .getPolicy(scmNodeManager, scmConfig, false);
+        .getPolicy(scmNodeManager, scmConfig, conf, false);
     ecPipelineChoosePolicy = PipelineChoosePolicyFactory
-        .getPolicy(scmNodeManager, scmConfig, true);
+        .getPolicy(scmNodeManager, scmConfig, conf, true);
     if (configurator.getWritableContainerFactory() != null) {
       writableContainerFactory = configurator.getWritableContainerFactory();
     } else {

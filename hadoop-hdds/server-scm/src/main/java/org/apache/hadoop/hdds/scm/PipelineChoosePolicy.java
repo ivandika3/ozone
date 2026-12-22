@@ -18,6 +18,7 @@
 package org.apache.hadoop.hdds.scm;
 
 import java.util.List;
+import org.apache.hadoop.hdds.conf.ConfigurationSource;
 import org.apache.hadoop.hdds.scm.net.NetworkTopology;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
 import org.apache.hadoop.hdds.scm.pipeline.Pipeline;
@@ -34,6 +35,15 @@ public interface PipelineChoosePolicy {
   default PipelineChoosePolicy init(final NodeManager nodeManager) {
     // override if the policy requires nodeManager
     return this;
+  }
+
+  /**
+   * Updates the policy with NodeManager and the SCM configuration.
+   * @return updated policy.
+   */
+  default PipelineChoosePolicy init(NodeManager nodeManager, ConfigurationSource conf) {
+    // override if the policy requires configuration
+    return init(nodeManager);
   }
 
   /**

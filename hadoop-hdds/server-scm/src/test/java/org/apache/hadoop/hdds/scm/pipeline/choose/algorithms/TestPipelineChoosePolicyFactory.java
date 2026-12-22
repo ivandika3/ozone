@@ -39,6 +39,8 @@ import org.junit.jupiter.api.Test;
  */
 public class TestPipelineChoosePolicyFactory {
 
+  private OzoneConfiguration conf;
+
   private ScmConfig scmConfig;
 
   private NodeManager nodeManager;
@@ -46,7 +48,7 @@ public class TestPipelineChoosePolicyFactory {
   @BeforeEach
   public void setup() {
     //initialize network topology instance
-    OzoneConfiguration conf = new OzoneConfiguration();
+    conf = new OzoneConfiguration();
     scmConfig = conf.getObject(ScmConfig.class);
     nodeManager = new MockNodeManager(true, 5);
   }
@@ -54,7 +56,7 @@ public class TestPipelineChoosePolicyFactory {
   @Test
   public void testDefaultPolicy() throws IOException {
     PipelineChoosePolicy policy = PipelineChoosePolicyFactory
-        .getPolicy(nodeManager, scmConfig, false);
+        .getPolicy(nodeManager, scmConfig, conf, false);
     assertSame(OZONE_SCM_PIPELINE_CHOOSE_POLICY_IMPL_DEFAULT,
         policy.getClass());
   }
@@ -62,7 +64,7 @@ public class TestPipelineChoosePolicyFactory {
   @Test
   public void testDefaultPolicyEC() throws IOException {
     PipelineChoosePolicy policy = PipelineChoosePolicyFactory
-        .getPolicy(nodeManager, scmConfig, true);
+        .getPolicy(nodeManager, scmConfig, conf, true);
     assertSame(OZONE_SCM_EC_PIPELINE_CHOOSE_POLICY_IMPL_DEFAULT,
         policy.getClass());
   }
@@ -71,7 +73,7 @@ public class TestPipelineChoosePolicyFactory {
   public void testNonDefaultPolicyEC() throws IOException {
     scmConfig.setECPipelineChoosePolicyName(DummyGoodImpl.class.getName());
     PipelineChoosePolicy policy = PipelineChoosePolicyFactory
-        .getPolicy(nodeManager, scmConfig, true);
+        .getPolicy(nodeManager, scmConfig, conf, true);
     assertSame(DummyGoodImpl.class, policy.getClass());
   }
 
@@ -121,10 +123,10 @@ public class TestPipelineChoosePolicyFactory {
     scmConfig.setPipelineChoosePolicyName(DummyImpl.class.getName());
     scmConfig.setECPipelineChoosePolicyName(DummyImpl.class.getName());
     PipelineChoosePolicy policy =
-        PipelineChoosePolicyFactory.getPolicy(nodeManager, scmConfig, false);
+        PipelineChoosePolicyFactory.getPolicy(nodeManager, scmConfig, conf, false);
     assertSame(OZONE_SCM_PIPELINE_CHOOSE_POLICY_IMPL_DEFAULT,
         policy.getClass());
-    policy = PipelineChoosePolicyFactory.getPolicy(nodeManager, scmConfig, true);
+    policy = PipelineChoosePolicyFactory.getPolicy(nodeManager, scmConfig, conf, true);
     assertSame(OZONE_SCM_EC_PIPELINE_CHOOSE_POLICY_IMPL_DEFAULT,
         policy.getClass());
   }
@@ -137,10 +139,10 @@ public class TestPipelineChoosePolicyFactory {
     scmConfig.setECPipelineChoosePolicyName(
         "org.apache.hadoop.hdds.scm.pipeline.choose.policy.HelloWorld");
     PipelineChoosePolicy policy =
-        PipelineChoosePolicyFactory.getPolicy(nodeManager, scmConfig, false);
+        PipelineChoosePolicyFactory.getPolicy(nodeManager, scmConfig, conf, false);
     assertSame(OZONE_SCM_PIPELINE_CHOOSE_POLICY_IMPL_DEFAULT,
         policy.getClass());
-    policy = PipelineChoosePolicyFactory.getPolicy(nodeManager, scmConfig, true);
+    policy = PipelineChoosePolicyFactory.getPolicy(nodeManager, scmConfig, conf, true);
     assertSame(OZONE_SCM_EC_PIPELINE_CHOOSE_POLICY_IMPL_DEFAULT,
         policy.getClass());
   }

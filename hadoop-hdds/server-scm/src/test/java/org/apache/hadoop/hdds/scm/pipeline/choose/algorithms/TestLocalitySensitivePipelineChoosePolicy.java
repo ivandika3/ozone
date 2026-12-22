@@ -92,7 +92,7 @@ public class TestLocalitySensitivePipelineChoosePolicy {
         PipelineChoosePolicy.class);
     ScmConfig scmConfig = conf.getObject(ScmConfig.class);
     policy = (LocalitySensitivePipelineChoosePolicy) PipelineChoosePolicyFactory
-        .getPolicy(null, scmConfig, false);
+        .getPolicy(null, scmConfig, conf, false);
   }
 
   public static Stream<Object[]> setupDatanodes() {

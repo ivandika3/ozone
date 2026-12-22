@@ -183,6 +183,20 @@ public class MockNodeManager implements NodeManager {
   public MockNodeManager(
       Map<DatanodeUsageInfo, Set<ContainerID>> usageInfoToCidsMap)
       throws IllegalArgumentException {
+    this(usageInfoToCidsMap, null);
+  }
+
+  /**
+   * Registers the given datanodes with their containers in the given network
+   * topology, or in a default one if it is null.
+   */
+  public MockNodeManager(
+      Map<DatanodeUsageInfo, Set<ContainerID>> usageInfoToCidsMap,
+      NetworkTopology networkTopology)
+      throws IllegalArgumentException {
+    if (networkTopology != null) {
+      this.clusterMap = networkTopology;
+    }
     if (!usageInfoToCidsMap.isEmpty()) {
       // for each usageInfo, register it, add containers, and update metrics
       for (Map.Entry<DatanodeUsageInfo, Set<ContainerID>> entry:

@@ -36,10 +36,13 @@ import org.apache.hadoop.hdds.conf.OzoneConfiguration;
 import org.apache.hadoop.hdds.conf.StorageUnit;
 import org.apache.hadoop.hdds.protocol.DatanodeDetails;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos.ContainerBalancerConfigurationProto;
+import org.apache.hadoop.hdds.scm.PlacementPolicy;
 import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.container.ContainerID;
 import org.apache.hadoop.hdds.scm.container.ContainerManager;
 import org.apache.hadoop.hdds.scm.container.ContainerNotFoundException;
+import org.apache.hadoop.hdds.scm.container.balancer.dcflow.ContainerBalancerTaskDcFlow;
+import org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementDcFlow;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.ha.StatefulService;
 import org.apache.hadoop.hdds.scm.ha.StatefulServiceDefinition;
@@ -329,14 +332,28 @@ public class ContainerBalancer extends StatefulService<ContainerBalancerConfigur
   private void startBalancingThread(int nextIterationIndex,
       boolean delayStart) {
     String prefix = scmContext.threadNamePrefix();
-    task = new ContainerBalancerTask(scm, nextIterationIndex, this, metrics,
-        config, delayStart);
+    task = createTask(nextIterationIndex, delayStart);
     Thread thread = new Thread(task);
     thread.setName(prefix + "ContainerBalancerTask-" + ID.incrementAndGet());
     thread.setDaemon(true);
     thread.start();
     currentBalancingThread = thread;
     LOG.info("Starting Container Balancer {}... {}", thread, this);
+  }
+
+  /**
+   * Creates a {@link ContainerBalancerTaskDcFlow} if containers are being
+   * migrated between data centers by {@link SCMContainerPlacementDcFlow},
+   * otherwise a {@link ContainerBalancerTask}.
+   */
+  @VisibleForTesting
+  ContainerBalancerTask createTask(int nextIterationIndex, boolean delayStart) {
+    PlacementPolicy placementPolicy = scm.getContainerPlacementPolicy();
+    if (placementPolicy instanceof SCMContainerPlacementDcFlow) {
+      return new ContainerBalancerTaskDcFlow(scm, nextIterationIndex, this, metrics, config, delayStart,
+          (SCMContainerPlacementDcFlow) placementPolicy);
+    }
+    return new ContainerBalancerTask(scm, nextIterationIndex, this, metrics, config, delayStart);
   }
 
   /**

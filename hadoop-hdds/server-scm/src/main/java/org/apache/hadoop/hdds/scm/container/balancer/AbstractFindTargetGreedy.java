@@ -117,6 +117,7 @@ public abstract class AbstractFindTargetGreedy implements FindTargetStrategy {
 
       if (replicas.stream().noneMatch(
           replica -> replica.getDatanodeDetails().equals(target)) &&
+          canMoveReplica(containerInfo, source, target) &&
           containerMoveSatisfiesPlacementPolicy(container, replicas, source,
           target) &&
           canSizeEnterTarget(target, containerInfo.getUsedBytes())) {
@@ -126,6 +127,16 @@ public abstract class AbstractFindTargetGreedy implements FindTargetStrategy {
     logger.debug("Container Balancer could not find a target for " +
         "source datanode {}", source);
     return null;
+  }
+
+  /**
+   * Checks if a replica of the container may be moved from source to target
+   * for reasons other than placement policy and size limits.
+   * @return true by default
+   */
+  protected boolean canMoveReplica(ContainerInfo containerInfo,
+      DatanodeDetails source, DatanodeDetails target) {
+    return true;
   }
 
   /**
