@@ -49,6 +49,7 @@ import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.container.ContainerID;
 import org.apache.hadoop.hdds.scm.container.ContainerManager;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
@@ -135,6 +136,22 @@ public class PipelineManagerImpl implements PipelineManager {
       SCMServiceManager serviceManager,
       Clock clock,
       ScmVersionManager versionManager) throws IOException {
+    return newPipelineManager(conf, scmhaManager, nodeManager, null, pipelineStore, eventPublisher, scmContext,
+        serviceManager, clock, versionManager);
+  }
+
+  @SuppressWarnings("checkstyle:ParameterNumber")
+  public static PipelineManagerImpl newPipelineManager(
+      ConfigurationSource conf,
+      SCMHAManager scmhaManager,
+      NodeManager nodeManager,
+      DataCenterManager dataCenterManager,
+      Table<PipelineID, Pipeline> pipelineStore,
+      EventPublisher eventPublisher,
+      SCMContext scmContext,
+      SCMServiceManager serviceManager,
+      Clock clock,
+      ScmVersionManager versionManager) throws IOException {
 
     // Create PipelineStateManagerImpl
     PipelineStateManager stateManager = PipelineStateManagerImpl
@@ -146,7 +163,7 @@ public class PipelineManagerImpl implements PipelineManager {
 
     // Create PipelineFactory
     PipelineFactory pipelineFactory = new PipelineFactory(
-        nodeManager, stateManager, conf, eventPublisher, scmContext, versionManager);
+        nodeManager, stateManager, dataCenterManager, conf, eventPublisher, scmContext, versionManager);
 
     // Create PipelineManager
     PipelineManagerImpl pipelineManager = new PipelineManagerImpl(conf,
@@ -950,7 +967,6 @@ public class PipelineManagerImpl implements PipelineManager {
     return this.backgroundPipelineScrubber;
   }
 
-  @VisibleForTesting
   public PipelineFactory getPipelineFactory() {
     return pipelineFactory;
   }

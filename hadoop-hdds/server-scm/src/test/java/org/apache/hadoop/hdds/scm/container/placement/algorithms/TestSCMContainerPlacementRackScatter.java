@@ -124,13 +124,12 @@ public class TestSCMContainerPlacementRackScatter {
       int datanodesInLastRackCount) {
     setupConfiguration();
 
-    String rack = "/rack";
     String hostname = "node";
     // add a datanode per rack to each rack except the last one
     for (int i = 0; i < rackCount - 1; i++) {
       DatanodeDetails datanodeDetails =
           MockDatanodeDetails.createDatanodeDetails(
-              hostname + i, rack + i);
+              hostname + i, getNodeNetworkLocationForRack(i));
       setupDatanode(datanodeDetails);
     }
 
@@ -138,7 +137,7 @@ public class TestSCMContainerPlacementRackScatter {
     for (int i = 0; i < datanodesInLastRackCount; i++) {
       DatanodeDetails datanodeDetails =
           MockDatanodeDetails.createDatanodeDetails(
-              hostname + (rackCount - 1 + i), rack + (rackCount - 1));
+              hostname + (rackCount - 1 + i), getNodeNetworkLocationForRack(rackCount - 1));
       setupDatanode(datanodeDetails);
     }
 
@@ -152,8 +151,7 @@ public class TestSCMContainerPlacementRackScatter {
     // We are using small units here
     conf.setStorageSize(OZONE_DATANODE_RATIS_VOLUME_FREE_SPACE_MIN,
         1, StorageUnit.BYTES);
-    NodeSchema[] schemas = new NodeSchema[]
-        {ROOT_SCHEMA, RACK_SCHEMA, LEAF_SCHEMA};
+    NodeSchema[] schemas = getNodeSchemas();
     NodeSchemaManager.getInstance().init(schemas, true);
     cluster = new NetworkTopologyImpl(NodeSchemaManager.getInstance());
   }
@@ -161,13 +159,12 @@ public class TestSCMContainerPlacementRackScatter {
   private void setup(int datanodeCount, int nodesPerRack) {
     setupConfiguration();
     // build datanodes, and network topology
-    String rack = "/rack";
     String hostname = "node";
     for (int i = 0; i < datanodeCount; i++) {
       // Totally 6 racks, each has 5 datanodes
       DatanodeDetails datanodeDetails =
           MockDatanodeDetails.createDatanodeDetails(
-              hostname + i, rack + (i / nodesPerRack));
+              hostname + i, getNodeNetworkLocation(i, nodesPerRack));
       setupDatanode(datanodeDetails);
     }
 
@@ -275,8 +272,7 @@ public class TestSCMContainerPlacementRackScatter {
     });
 
     // create placement policy instances
-    policy = new SCMContainerPlacementRackScatter(
-        nodeManager, conf, cluster, true, metrics);
+    policy = createPolicy(nodeManager, conf, cluster, true, metrics);
   }
 
   @BeforeEach
@@ -419,7 +415,6 @@ public class TestSCMContainerPlacementRackScatter {
               Math.min(totalNum, rackNum));
     }
 
-
     // 5 replicas, two existing datanodes on different rack
     nodeNum = 3;
     totalNum = 5;
@@ -512,7 +507,7 @@ public class TestSCMContainerPlacementRackScatter {
     for (int i = 0; i < 30; i++) {
       // Totally 6 racks, each has 5 datanodes
       DatanodeDetails dn = MockDatanodeDetails.createDatanodeDetails(
-          hostname + i, null);
+          hostname + i, getDefaultNetworkLocation());
       DatanodeInfo dnInfo = new DatanodeInfo(
           dn, NodeStatus.inServiceHealthy(),
           UpgradeUtils.defaultVersionProto(),
@@ -544,8 +539,7 @@ public class TestSCMContainerPlacementRackScatter {
     // choose nodes to host 5 replica
     int nodeNum = 5;
     SCMContainerPlacementRackScatter newPolicy =
-        new SCMContainerPlacementRackScatter(nodeManager, conf, clusterMap,
-            true, metrics);
+        createPolicy(nodeManager, conf, clusterMap, true, metrics);
     List<DatanodeDetails> datanodeDetails =
         newPolicy.chooseDatanodes(null, null, nodeNum, 0, 15);
     assertEquals(nodeNum, datanodeDetails.size());
@@ -972,5 +966,26 @@ public class TestSCMContainerPlacementRackScatter {
       }
     }
     return racks.size();
+  }
+
+  protected NodeSchema[] getNodeSchemas() {
+    return new NodeSchema[] {ROOT_SCHEMA, RACK_SCHEMA, LEAF_SCHEMA};
+  }
+
+  protected String getNodeNetworkLocation(int index, int nodesPerRack) {
+    return "/rack" + (index / nodesPerRack);
+  }
+
+  protected String getNodeNetworkLocationForRack(int rackIndex) {
+    return "/rack" + rackIndex;
+  }
+
+  protected String getDefaultNetworkLocation() {
+    return null;
+  }
+
+  protected SCMContainerPlacementRackScatter createPolicy(NodeManager nodeMgr, OzoneConfiguration config,
+      NetworkTopology topology, boolean fallback, SCMContainerPlacementMetrics placementMetrics) {
+    return new SCMContainerPlacementRackScatter(nodeMgr, config, topology, fallback, placementMetrics);
   }
 }

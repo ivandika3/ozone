@@ -953,6 +953,28 @@
     </description>
   </property>
   <property>
+    <name>ozone.scm.container.placement.choose.node.max.retry</name>
+    <value>3</value>
+    <tag>OZONE, SCM, MANAGEMENT</tag>
+    <description>
+      The number of attempts SCMContainerPlacementRackAware (and its data center
+      aware subclass) makes in each candidate location before moving on to the
+      next one when choosing a datanode for a container replica.
+    </description>
+  </property>
+  <property>
+    <name>ozone.scm.pipeline.placement.ec.impl</name>
+    <value/>
+    <tag>OZONE, SCM, PIPELINE</tag>
+    <description>
+      The full name of class which implements
+      org.apache.hadoop.hdds.scm.PlacementPolicy, used for EC pipeline placement only,
+      e.g. org.apache.hadoop.hdds.scm.pipeline.PipelinePlacementDataCenterAwareRackScatter
+      for multi data center clusters. If not set, the EC container placement policy
+      (ozone.scm.container.placement.ec.impl) is used.
+    </description>
+  </property>
+  <property>
     <name>ozone.scm.container.placement.rack.scatter.capacity.aware.enabled</name>
     <value>false</value>
     <tag>OZONE, SCM, MANAGEMENT</tag>

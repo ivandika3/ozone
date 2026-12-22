@@ -34,6 +34,7 @@ import org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationType;
 import org.apache.hadoop.hdds.scm.PlacementPolicy;
 import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
@@ -72,12 +73,22 @@ public abstract class NCopyPipelineProvider<C extends ReplicatedReplicationConfi
                                   ConfigurationSource conf,
                                   EventPublisher eventPublisher,
                                   SCMContext scmContext) {
+    this(replicationType, nodeManager, stateManager, null, conf, eventPublisher, scmContext);
+  }
+
+  protected NCopyPipelineProvider(ReplicationType replicationType,
+                                  NodeManager nodeManager,
+                                  PipelineStateManager stateManager,
+                                  DataCenterManager dataCenterManager,
+                                  ConfigurationSource conf,
+                                  EventPublisher eventPublisher,
+                                  SCMContext scmContext) {
     super(nodeManager, stateManager);
     this.replicationType = replicationType;
     this.eventPublisher = eventPublisher;
     this.scmContext = scmContext;
     this.placementPolicy = PipelinePlacementPolicyFactory
-        .getPolicy(nodeManager, stateManager, conf, replicationType);
+        .getPolicy(nodeManager, stateManager, dataCenterManager, conf, replicationType);
     this.containerSizeBytes = (long) conf.getStorageSize(
         ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE,
         ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE_DEFAULT,

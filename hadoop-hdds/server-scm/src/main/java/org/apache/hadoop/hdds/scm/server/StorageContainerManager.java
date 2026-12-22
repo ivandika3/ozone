@@ -307,7 +307,7 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
   private final String threadNamePrefix;
 
   private final ContainerBalancer containerBalancer;
-  private final DataCenterManager dataCenterManager;
+  private DataCenterManager dataCenterManager;
   // MoveManager is used by ContainerBalancer to schedule container moves
   private final MoveManager moveManager;
   private final ContainerExportManager containerExportManager;
@@ -479,7 +479,6 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
           (ContainerReplicaPendingOpsSubscriber) scmNodeManager);
     }
     containerBalancer = new ContainerBalancer(this);
-    dataCenterManager = new DataCenterManager(this);
 
     // Emit initial safe mode status, as now handlers are registered.
     scmSafeModeManager.start();
@@ -751,13 +750,21 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
       scmNodeManager = nodeManager;
     }
 
+    statefulServiceStateManager = StatefulServiceStateManagerImpl.newBuilder()
+        .setStatefulServiceConfig(
+            scmMetadataStore.getStatefulServiceConfigTable())
+        .setSCMDBTransactionBuffer(scmHAManager.getDBTransactionBuffer())
+        .setRatisServer(scmHAManager.getRatisServer())
+        .build();
+    dataCenterManager = new DataCenterManager(this);
+
     placementMetrics = SCMContainerPlacementMetrics.create();
     containerPlacementPolicy =
         ContainerPlacementPolicyFactory.getPolicy(conf, scmNodeManager,
-            clusterMap, true, placementMetrics);
+            dataCenterManager, clusterMap, true, placementMetrics);
 
     PlacementPolicy ecContainerPlacementPolicy = ContainerPlacementPolicyFactory.getECPolicy(
-        conf, scmNodeManager, clusterMap, true, placementMetrics);
+        conf, scmNodeManager, dataCenterManager, clusterMap, true, placementMetrics);
 
     placementPolicyValidateProxy = new PlacementPolicyValidateProxy(
         containerPlacementPolicy, ecContainerPlacementPolicy);
@@ -770,6 +777,7 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
               conf,
               scmHAManager,
               scmNodeManager,
+              dataCenterManager,
               scmMetadataStore.getPipelineTable(),
               eventQueue,
               scmContext,
@@ -860,13 +868,6 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
 
     scmDecommissionManager = new NodeDecommissionManager(conf, scmNodeManager, containerManager,
         scmContext, eventQueue, replicationManager);
-
-    statefulServiceStateManager = StatefulServiceStateManagerImpl.newBuilder()
-        .setStatefulServiceConfig(
-            scmMetadataStore.getStatefulServiceConfigTable())
-        .setSCMDBTransactionBuffer(scmHAManager.getDBTransactionBuffer())
-        .setRatisServer(scmHAManager.getRatisServer())
-        .build();
   }
 
   /**

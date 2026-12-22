@@ -26,6 +26,7 @@ import org.apache.hadoop.hdds.protocol.DatanodeDetails;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationFactor;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationType;
 import org.apache.hadoop.hdds.scm.ScmConfigKeys;
+import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
@@ -54,7 +55,16 @@ public class RatisPipelineProvider
                                ConfigurationSource conf,
                                EventPublisher eventPublisher,
                                SCMContext scmContext) {
-    super(ReplicationType.RATIS, nodeManager, stateManager, conf, eventPublisher, scmContext);
+    this(nodeManager, stateManager, null, conf, eventPublisher, scmContext);
+  }
+
+  public RatisPipelineProvider(NodeManager nodeManager,
+                               PipelineStateManager stateManager,
+                               DataCenterManager dataCenterManager,
+                               ConfigurationSource conf,
+                               EventPublisher eventPublisher,
+                               SCMContext scmContext) {
+    super(ReplicationType.RATIS, nodeManager, stateManager, dataCenterManager, conf, eventPublisher, scmContext);
     this.pipelineNumberLimit = conf.getInt(
         ScmConfigKeys.OZONE_SCM_RATIS_PIPELINE_LIMIT,
         ScmConfigKeys.OZONE_SCM_RATIS_PIPELINE_LIMIT_DEFAULT);
