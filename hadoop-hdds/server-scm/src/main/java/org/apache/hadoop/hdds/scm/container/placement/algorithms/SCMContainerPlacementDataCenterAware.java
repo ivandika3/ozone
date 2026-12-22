@@ -78,7 +78,7 @@ public class SCMContainerPlacementDataCenterAware
     this.networkTopology = networkTopology;
   }
 
-  private NetworkTopology getNetworkTopology() {
+  protected NetworkTopology getNetworkTopology() {
     return networkTopology;
   }
 

@@ -63,8 +63,8 @@ public class SCMContainerPlacementRackAware
   private final SCMContainerPlacementMetrics metrics;
   // Used to check the placement policy is validated in the parent class
   protected static final int REQUIRED_RACKS = 2;
-  private static final String META_DATA_SIZE_REQUIRED = "metadataSizeRequired";
-  private static final String DATA_SIZE_REQUIRED = "dataSizeRequired";
+  protected static final String META_DATA_SIZE_REQUIRED = "metadataSizeRequired";
+  protected static final String DATA_SIZE_REQUIRED = "dataSizeRequired";
 
   /**
    * Constructs a Container Placement with rack awareness.
@@ -478,7 +478,7 @@ public class SCMContainerPlacementRackAware
    * @return List of chosen datanodes.
    * @throws SCMException  SCMException
    */
-  private DatanodeDetails chooseNode(List<DatanodeDetails> excludedNodes,
+  protected DatanodeDetails chooseNode(List<DatanodeDetails> excludedNodes,
       List<DatanodeDetails> affinityNodes, List<DatanodeDetails> usedNodes,
       long metadataSizeRequired,
       long dataSizeRequired, String scope) throws SCMException {
@@ -581,7 +581,7 @@ public class SCMContainerPlacementRackAware
    * @throws SCMException  SCMException
    */
   @SuppressWarnings("checkstyle:ParameterNumber")
-  private List<DatanodeDetails> chooseNodes(List<DatanodeDetails> excludedNodes,
+  protected List<DatanodeDetails> chooseNodes(List<DatanodeDetails> excludedNodes,
       List<DatanodeDetails> chosenNodes, List<DatanodeDetails> favoredNodes,
       List<DatanodeDetails> usedNodes,
       int favorIndex, int nodesRequired,
@@ -613,6 +613,10 @@ public class SCMContainerPlacementRackAware
         return Arrays.asList(chosenNodes.toArray(new DatanodeDetails[0]));
       }
     }
+  }
+
+  protected SCMContainerPlacementMetrics getMetrics() {
+    return metrics;
   }
 
   @Override
