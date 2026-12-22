@@ -2064,6 +2064,11 @@ public class SCMNodeManager implements NodeManager, ContainerReplicaPendingOpsSu
     return clusterMap;
   }
 
+  @Override
+  public String nodeResolve(String hostname) {
+    return nodeResolver.apply(hostname);
+  }
+
   /**
    * For the given node, retried the last heartbeat time.
    * @param datanodeDetails DatanodeDetails of the node.

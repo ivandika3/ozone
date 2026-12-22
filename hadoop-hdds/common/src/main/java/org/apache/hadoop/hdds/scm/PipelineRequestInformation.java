@@ -22,12 +22,14 @@ package org.apache.hadoop.hdds.scm;
  */
 public final class PipelineRequestInformation {
   private final long size;
+  private final String networkLocation;
 
   /**
    * Builder for PipelineRequestInformation.
    */
   public static class Builder {
     private long size;
+    private String networkLocation;
 
     public static Builder getBuilder() {
       return new Builder();
@@ -43,16 +45,31 @@ public final class PipelineRequestInformation {
       return this;
     }
 
+    /**
+     * sets the network location of the client.
+     * @param networkLoc client network location
+     * @return Builder for PipelineRequestInformation
+     */
+    public Builder setNetworkLocation(String networkLoc) {
+      this.networkLocation = networkLoc;
+      return this;
+    }
+
     public PipelineRequestInformation build() {
-      return new PipelineRequestInformation(size);
+      return new PipelineRequestInformation(size, networkLocation);
     }
   }
 
-  private PipelineRequestInformation(long size) {
+  private PipelineRequestInformation(long size, String networkLocation) {
     this.size = size;
+    this.networkLocation = networkLocation;
   }
 
   public long getSize() {
     return size;
+  }
+
+  public String getNetworkLocation() {
+    return networkLocation;
   }
 }

@@ -784,7 +784,7 @@ public class TestOMFileCreateRequest extends OMKeyRequestTests {
     verify(scmBlockLocationProtocol, atLeastOnce())
         .allocateBlock(anyLong(), anyInt(),
             any(ReplicationConfig.class), anyString(),
-            any(ExcludeList.class), anyString());
+            any(ExcludeList.class), anyString(), any());
 
     // Verify key locations are present in the response
     assertTrue(modifiedOmRequest.hasCreateFileRequest());
@@ -818,7 +818,7 @@ public class TestOMFileCreateRequest extends OMKeyRequestTests {
     when(scmBlockLocationProtocol.allocateBlock(
             anyLong(), anyInt(),
             any(ReplicationConfig.class), anyString(),
-            any(ExcludeList.class), anyString()))
+            any(ExcludeList.class), anyString(), any()))
         .thenAnswer(invocation -> {
           int num = invocation.getArgument(1);
           List<AllocatedBlock> allocatedBlocks = new ArrayList<>(num);
@@ -856,7 +856,7 @@ public class TestOMFileCreateRequest extends OMKeyRequestTests {
     verify(scmBlockLocationProtocol, atLeastOnce())
         .allocateBlock(anyLong(), anyInt(),
             any(ReplicationConfig.class), anyString(),
-            any(ExcludeList.class), anyString());
+            any(ExcludeList.class), anyString(), any());
 
     // Verify key locations are present in the response
     assertTrue(modifiedOmRequest.hasCreateFileRequest());

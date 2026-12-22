@@ -18,6 +18,7 @@
 package org.apache.hadoop.hdds.scm;
 
 import java.util.List;
+import org.apache.hadoop.hdds.scm.net.NetworkTopology;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
 import org.apache.hadoop.hdds.scm.pipeline.Pipeline;
 
@@ -54,5 +55,33 @@ public interface PipelineChoosePolicy {
   default int choosePipelineIndex(List<Pipeline> pipelineList,
       PipelineRequestInformation pri) {
     return pipelineList == null || pipelineList.isEmpty() ? -1 : 0;
+  }
+
+  /**
+   * Given an initial list of pipelines, return one of the pipelines,
+   * optionally taking the network topology into account.
+   *
+   * @param pipelineList list of pipelines.
+   * @param pri PipelineRequestInformation
+   * @param networkTopology network topology of the cluster
+   * @return one of the pipelines or null if no pipeline can be selected.
+   */
+  default Pipeline choosePipeline(List<Pipeline> pipelineList,
+      PipelineRequestInformation pri, NetworkTopology networkTopology) {
+    return choosePipeline(pipelineList, pri);
+  }
+
+  /**
+   * Given a list of pipelines, return the index of the chosen pipeline,
+   * optionally taking the network topology into account.
+   * @param pipelineList List of pipelines
+   * @param pri          PipelineRequestInformation
+   * @param networkTopology network topology of the cluster
+   * @return Index in the list of the chosen pipeline, or -1 if no pipeline
+   *         could be selected.
+   */
+  default int choosePipelineIndex(List<Pipeline> pipelineList,
+      PipelineRequestInformation pri, NetworkTopology networkTopology) {
+    return choosePipelineIndex(pipelineList, pri);
   }
 }

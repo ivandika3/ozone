@@ -124,7 +124,7 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
     AllocatedBlock block = blockInPipeline(1L, pipeline);
 
     when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class),
-        anyString(), any(), anyString())).thenReturn(Collections.singletonList(block));
+        anyString(), any(), anyString(), any())).thenReturn(Collections.singletonList(block));
 
     service = new ScmBlockLocationProtocolServerSideTranslatorPB(impl, scm, mock(ProtocolMessageMetrics.class));
   }
@@ -187,7 +187,7 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
 
   private void setAllocatedBlocks(List<AllocatedBlock> blocks) throws Exception {
     when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class),
-        anyString(), any(), anyString())).thenReturn(blocks);
+        anyString(), any(), anyString(), any())).thenReturn(blocks);
   }
 
   private void assertAllMembersHaveVersion(int expected,
@@ -202,7 +202,7 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
   @Test
   void missingPipelineResultSurvivesScmRpcTranslators() throws Exception {
     when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class),
-        anyString(), any(), anyString()))
+        anyString(), any(), anyString(), any()))
         .thenThrow(new SCMException("waited pipeline disappeared", SCMException.ResultCodes.PIPELINE_NOT_FOUND));
 
     AllocateScmBlockRequestProto allocation = AllocateScmBlockRequestProto.newBuilder()
@@ -364,7 +364,7 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
 
   @Test
   public void testSendMarksServerSpanErrorOnFailedResponse() throws Exception {
-    when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class), anyString(), any(), anyString()))
+    when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class), anyString(), any(), anyString(), any()))
         .thenThrow(new SCMException("safe mode", SCMException.ResultCodes.SAFE_MODE_EXCEPTION));
 
     try (InMemorySpanCollectorForTesting collector = InMemorySpanCollectorForTesting.install("scm")) {
@@ -377,7 +377,7 @@ class TestScmBlockLocationProtocolServerSideTranslatorPB {
 
   @Test
   public void testSendRethrownExceptionIsRecordedOnlyByDispatcher() throws Exception {
-    when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class), anyString(), any(), anyString()))
+    when(impl.allocateBlock(anyLong(), anyInt(), any(ReplicationConfig.class), anyString(), any(), anyString(), any()))
         .thenThrow(new StateMachineException("apply failed"));
 
     try (InMemorySpanCollectorForTesting collector = InMemorySpanCollectorForTesting.install("scm")) {

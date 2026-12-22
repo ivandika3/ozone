@@ -18,6 +18,7 @@
 package org.apache.hadoop.hdds.scm.pipeline;
 
 import java.io.IOException;
+import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
@@ -52,5 +53,16 @@ public interface WritableContainerProvider<T extends ReplicationConfig> {
   ContainerInfo getContainer(long size, T repConfig,
       String owner, ExcludeList excludeList)
       throws IOException;
+
+  /**
+   * Same as {@link #getContainer(long, ReplicationConfig, String, ExcludeList)}
+   * but with the information of the original client, which can be used to
+   * choose a pipeline close to the client.
+   */
+  default ContainerInfo getContainer(long size, T repConfig,
+      String owner, ExcludeList excludeList, CallerContext callerContext)
+      throws IOException {
+    return getContainer(size, repConfig, owner, excludeList);
+  }
 
 }

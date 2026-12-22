@@ -21,6 +21,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
+import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.scm.container.common.helpers.AllocatedBlock;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
@@ -41,9 +42,25 @@ public interface BlockManager extends Closeable {
    * @return AllocatedBlock
    * @throws IOException
    */
-  AllocatedBlock allocateBlock(long size, ReplicationConfig replicationConfig,
+  default AllocatedBlock allocateBlock(long size, ReplicationConfig replicationConfig,
       String owner,
-      ExcludeList excludeList) throws IOException, TimeoutException;
+      ExcludeList excludeList) throws IOException, TimeoutException {
+    return allocateBlock(size, replicationConfig, owner, excludeList, null);
+  }
+
+  /**
+   * Allocates a new block for a given size.
+   * @param size - Block Size
+   * @param replicationConfig configuration of the replication method
+   * @param excludeList List of datanodes/containers to exclude during block
+   *                    allocation.
+   * @param callerContext information of the original client
+   * @return AllocatedBlock
+   * @throws IOException
+   */
+  AllocatedBlock allocateBlock(long size, ReplicationConfig replicationConfig,
+      String owner, ExcludeList excludeList, CallerContext callerContext)
+      throws IOException, TimeoutException;
 
   /**
    * Deletes a list of blocks in an atomic operation. Internally, SCM

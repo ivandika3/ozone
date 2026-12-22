@@ -367,6 +367,10 @@ message ExcludeListProto {
     repeated PipelineID pipelineIds = 3;
 }
 
+message CallerContextProto {
+    optional string ipAddress = 1;
+}
+
 /**
  * Block ID that uniquely identify a block by SCM.
  */

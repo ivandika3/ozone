@@ -109,7 +109,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
 
   private IOException allocateBlockWithScmFailure(SCMException cause) throws Exception {
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), anyString())).thenThrow(cause);
+        anyString(), any(ExcludeList.class), anyString(), any())).thenThrow(cause);
 
     OMAllocateBlockRequest request = getOmAllocateBlockRequest(createAllocateBlockRequest());
     return assertThrows(IOException.class,
@@ -313,7 +313,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
 
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     verify(scmBlockLocationProtocol).allocateBlock(anyLong(), anyInt(), any(),
-        any(), any(), clientMachine.capture());
+        any(), any(), clientMachine.capture(), any());
     assertEquals("1.2.3.4", clientMachine.getValue());
     verify(mockKeyManager, never()).resolveClientForWrite(anyString(), any());
     verify(mockKeyManager, never()).sortDatanodesForWrite(any(), anyString(), any(), any());
@@ -337,7 +337,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
 
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     verify(scmBlockLocationProtocol).allocateBlock(anyLong(), anyInt(), any(),
-        any(), any(), clientMachine.capture());
+        any(), any(), clientMachine.capture(), any());
     assertEquals("", clientMachine.getValue());
   }
 
@@ -353,7 +353,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
 
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     verify(scmBlockLocationProtocol).allocateBlock(anyLong(), anyInt(), any(),
-        any(), any(), clientMachine.capture());
+        any(), any(), clientMachine.capture(), any());
     assertEquals("1.2.3.4", clientMachine.getValue());
     verify(mockKeyManager, never()).resolveClientForWrite(anyString(), any());
     verify(mockKeyManager, never()).sortDatanodesForWrite(any(), anyString(), any(), any());
@@ -382,7 +382,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
         .setContainerBlockID(new ContainerBlockID(CONTAINER_ID, LOCAL_ID)).build();
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), clientMachine.capture()))
+        anyString(), any(ExcludeList.class), clientMachine.capture(), any()))
         .thenReturn(Collections.singletonList(block));
 
     KeyManager mockKeyManager = mock(KeyManager.class);
@@ -436,7 +436,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
         .setContainerBlockID(new ContainerBlockID(CONTAINER_ID + 1, LOCAL_ID + 1)).build();
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), clientMachine.capture()))
+        anyString(), any(ExcludeList.class), clientMachine.capture(), any()))
         .thenReturn(Arrays.asList(block1, block2));
 
     Node client = mock(Node.class);
@@ -478,7 +478,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
     AllocatedBlock.Builder blockBuilder =
         new AllocatedBlock.Builder().setPipeline(pipeline);
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), anyString())).thenAnswer(inv -> {
+        anyString(), any(ExcludeList.class), anyString(), any())).thenAnswer(inv -> {
           int num = inv.getArgument(1);
           List<AllocatedBlock> blocks = new ArrayList<>(num);
           for (int i = 0; i < num; i++) {
@@ -537,7 +537,7 @@ public class TestOMAllocateBlockRequest extends OMKeyRequestTests {
         .setContainerBlockID(new ContainerBlockID(CONTAINER_ID, LOCAL_ID)).build();
     ArgumentCaptor<String> clientMachine = ArgumentCaptor.forClass(String.class);
     when(scmBlockLocationProtocol.allocateBlock(anyLong(), anyInt(), any(),
-        anyString(), any(ExcludeList.class), clientMachine.capture()))
+        anyString(), any(ExcludeList.class), clientMachine.capture(), any()))
         .thenReturn(Collections.singletonList(block));
 
     KeyManager mockKeyManager = mock(KeyManager.class);

@@ -167,6 +167,7 @@ message AllocateScmBlockRequestProto {
 
   optional string client = 9;
 
+  optional CallerContextProto callerContext = 100;
 }
 
 /**

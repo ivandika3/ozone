@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import javax.management.ObjectName;
 import org.apache.hadoop.hdds.client.BlockID;
+import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ContainerBlockID;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.conf.ConfigurationSource;
@@ -147,6 +148,14 @@ public class BlockManagerImpl implements BlockManager, BlockmanagerMXBean {
       ReplicationConfig replicationConfig,
       String owner, ExcludeList excludeList)
       throws IOException {
+    return allocateBlock(size, replicationConfig, owner, excludeList, null);
+  }
+
+  @Override
+  public AllocatedBlock allocateBlock(final long size,
+      ReplicationConfig replicationConfig,
+      String owner, ExcludeList excludeList, CallerContext callerContext)
+      throws IOException {
     if (LOG.isTraceEnabled()) {
       LOG.trace("Size : {} , replicationConfig: {}", size, replicationConfig);
     }
@@ -161,7 +170,7 @@ public class BlockManagerImpl implements BlockManager, BlockmanagerMXBean {
     }
 
     ContainerInfo containerInfo = writableContainerFactory.getContainer(
-        size, replicationConfig, owner, excludeList);
+        size, replicationConfig, owner, excludeList, callerContext);
 
     if (containerInfo != null) {
       return newBlock(containerInfo);
