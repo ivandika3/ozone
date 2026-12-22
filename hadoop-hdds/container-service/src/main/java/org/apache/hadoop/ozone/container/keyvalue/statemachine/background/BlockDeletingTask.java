@@ -155,6 +155,10 @@ public class BlockDeletingTask implements BackgroundTask {
     try {
       // Always use ContainerData from the locked live Container so paths / RocksDB locations match deleteViaSchema*.
       containerData = (KeyValueContainerData) container.getContainerData();
+      if (containerData.isDrReplica()) {
+        LOG.info("Skipping block deletion for DR replica container {}", containerId);
+        return new ContainerBackgroundTaskResult();
+      }
 
       File dataDir = new File(containerData.getChunksPath());
       long startTime = Time.monotonicNow();

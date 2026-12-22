@@ -317,6 +317,10 @@ public class DeleteBlocksCommandHandler implements CommandHandler {
                     containerId);
                 lockAcquisitionFailed = true;
                 txResultBuilder.setContainerID(containerId).setSuccess(false);
+              } else if (containerData.isDrReplica()) {
+                LOG.info("Skipping delete blocks transaction {} for DR replica container {}",
+                    tx.getTxID(), containerId);
+                txResultBuilder.setContainerID(containerId).setSuccess(true);
               } else {
                 String schemaVersion = containerData
                     .getSupportedSchemaVersionOrDefault();

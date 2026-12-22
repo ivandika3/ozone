@@ -21,6 +21,7 @@ import static org.apache.hadoop.hdds.protocol.datanode.proto.ContainerProtos.Con
 import static org.apache.hadoop.ozone.OzoneConsts.INCREMENTAL_CHUNK_LIST;
 import static org.apache.hadoop.ozone.container.keyvalue.helpers.KeyValueContainerUtil.isSameSchemaVersion;
 import static org.apache.hadoop.ozone.container.keyvalue.impl.BlockManagerImpl.FULL_CHUNK;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -50,6 +51,7 @@ import org.apache.hadoop.ozone.container.common.volume.HddsVolume;
 import org.apache.hadoop.ozone.container.common.volume.MutableVolumeSet;
 import org.apache.hadoop.ozone.container.common.volume.RoundRobinVolumeChoosingPolicy;
 import org.apache.hadoop.ozone.container.common.volume.VolumeSet;
+import org.apache.hadoop.ozone.container.dr.DRBlockDeltaRecord;
 import org.apache.hadoop.ozone.container.keyvalue.ContainerTestVersionInfo;
 import org.apache.hadoop.ozone.container.keyvalue.KeyValueContainer;
 import org.apache.hadoop.ozone.container.keyvalue.KeyValueContainerData;
@@ -172,6 +174,110 @@ public class TestBlockManagerImpl {
     assertEquals(1,
         keyValueContainer.getContainerData().getBlockCommitSequenceId());
 
+  }
+
+  @ContainerTestVersionInfo.ContainerTest
+  public void testPutBlockDoesNotRecordDRDeltaWhenDrDisabled(ContainerTestVersionInfo versionInfo) throws Exception {
+    initTest(versionInfo);
+    blockManager.putBlock(keyValueContainer, blockData1);
+
+    assertNull(getDRDelta(1L, blockData1.getLocalID()));
+  }
+
+  @ContainerTestVersionInfo.ContainerTest
+  public void testPutBlockRecordsDRDeltaWhenDrEnabled(ContainerTestVersionInfo versionInfo) throws Exception {
+    initTest(versionInfo);
+    keyValueContainer.getContainerData().setDrEnabled(true);
+    long beforePutBlock = System.currentTimeMillis();
+
+    blockManager.putBlock(keyValueContainer, blockData1);
+
+    assertDRDelta(blockData1, beforePutBlock);
+  }
+
+  @ContainerTestVersionInfo.ContainerTest
+  public void testPutBlockRecordsDRDeltaForClosingContainer(ContainerTestVersionInfo versionInfo) throws Exception {
+    initTest(versionInfo);
+    keyValueContainer.getContainerData().setDrEnabled(true);
+    keyValueContainer.markContainerForClose();
+    long beforePutBlock = System.currentTimeMillis();
+
+    blockManager.putBlock(keyValueContainer, blockData1);
+
+    assertDRDelta(blockData1, beforePutBlock);
+  }
+
+  @ContainerTestVersionInfo.ContainerTest
+  public void testPutBlockDoesNotRecordDRDeltaForDrReplica(ContainerTestVersionInfo versionInfo) throws Exception {
+    initTest(versionInfo);
+    keyValueContainer.getContainerData().setDrEnabled(true);
+    keyValueContainer.getContainerData().setDrReplica(true);
+
+    blockManager.putBlock(keyValueContainer, blockData1);
+
+    assertNull(getDRDelta(1L, blockData1.getLocalID()));
+  }
+
+  @ContainerTestVersionInfo.ContainerTest
+  public void testPutBlockRecordsDRDeltaOnlyForFullBlock(ContainerTestVersionInfo versionInfo) throws Exception {
+    initTest(versionInfo);
+    keyValueContainer.getContainerData().setDrEnabled(true);
+    blockManager.putBlock(keyValueContainer, blockData1, false);
+    assertNull(getDRDelta(1L, blockData1.getLocalID()));
+
+    BlockData secondPutBlock = new BlockData(blockData1.getBlockID());
+    secondPutBlock.addMetadata(OzoneConsts.VOLUME, OzoneConsts.OZONE);
+    secondPutBlock.addMetadata(OzoneConsts.OWNER, OzoneConsts.OZONE_SIMPLE_HDFS_USER);
+    List<ContainerProtos.ChunkInfo> chunks = new ArrayList<>(blockData1.getChunks());
+    chunks.add(new ChunkInfo(String.format("%d.data.%d", blockData1.getLocalID(), 1), 1024, 1024)
+        .getProtoBufMessage());
+    secondPutBlock.setChunks(chunks);
+    secondPutBlock.setBlockCommitSequenceId(2L);
+    long beforePutBlock = System.currentTimeMillis();
+
+    blockManager.putBlock(keyValueContainer, secondPutBlock);
+
+    DRBlockDeltaRecord delta = assertDRDelta(secondPutBlock, beforePutBlock);
+    if (delta != null) {
+      assertEquals(2, delta.getBlockData().getChunksCount());
+    }
+  }
+
+  @ContainerTestVersionInfo.ContainerTest
+  public void testPutBlockSkipsDRDeltaWithoutBCSID(ContainerTestVersionInfo versionInfo) throws Exception {
+    initTest(versionInfo);
+    keyValueContainer.getContainerData().setDrEnabled(true);
+
+    blockManager.putBlock(keyValueContainer, blockData);
+
+    assertNull(getDRDelta(0L, blockData.getLocalID()));
+  }
+
+  private DRBlockDeltaRecord getDRDelta(long bcsId, long localID) throws IOException {
+    KeyValueContainerData containerData = keyValueContainer.getContainerData();
+    try (DBHandle db = BlockUtils.getDB(containerData, config)) {
+      if (db.getStore().getDRBlockDeltaTable() == null) {
+        // DR block deltas are only supported in schema V3
+        return null;
+      }
+      return db.getStore().getDRBlockDeltaTable().get(containerData.getDRBlockDeltaKey(bcsId, localID));
+    }
+  }
+
+  private DRBlockDeltaRecord assertDRDelta(BlockData expected, long beforePutBlock) throws IOException {
+    DRBlockDeltaRecord delta = getDRDelta(expected.getBlockCommitSequenceId(), expected.getLocalID());
+    if (!isSameSchemaVersion(schemaVersion, OzoneConsts.SCHEMA_V3)) {
+      assertNull(delta);
+      return null;
+    }
+    assertNotNull(delta);
+    assertEquals(keyValueContainer.getContainerData().getContainerID(), delta.getContainerID());
+    assertEquals(expected.getBlockCommitSequenceId(), delta.getBlockCommitSequenceId());
+    assertEquals(expected.getLocalID(), delta.getLocalID());
+    assertEquals(expected.getSize(), delta.getCommittedLength());
+    assertEquals(expected.getProtoBufMessage(), delta.getBlockData());
+    assertThat(delta.getPutBlockTime()).isBetween(beforePutBlock, System.currentTimeMillis());
+    return delta;
   }
 
   @ContainerTestVersionInfo.ContainerTest

@@ -251,6 +251,63 @@ public class TestXceiverServerRatisReplicationType {
     }
   }
 
+  @Test
+  void testDrEnabled() throws Exception {
+    final PipelineID drPipeline = PipelineID.randomId();
+    server.addGroup(drPipeline, ReplicationType.RATIS, Collections.singletonList(dn), Collections.singletonList(0),
+        true);
+    assertTrue(server.isDrEnabled(drPipeline));
+    assertReplicationType(ReplicationType.RATIS, drPipeline);
+
+    final PipelineID pipeline = PipelineID.randomId();
+    server.addGroup(pipeline, ReplicationType.RATIS, Collections.singletonList(dn), Collections.singletonList(0));
+    assertFalse(server.isDrEnabled(pipeline));
+
+    // e.g. the group was added by a peer before the CreatePipelineCommand of this datanode arrived
+    server.registerPipelineDrEnabled(pipeline, true);
+    assertTrue(server.isDrEnabled(pipeline));
+  }
+
+  @Test
+  void testDrEnabledRestart() throws Exception {
+    final OzoneConfiguration conf = new OzoneConfiguration();
+    conf.set(OzoneConfigKeys.HDDS_CONTAINER_RATIS_DATANODE_STORAGE_DIR, restartDir.getAbsolutePath());
+    conf.setBoolean(OzoneConfigKeys.HDDS_CONTAINER_RATIS_IPC_RANDOM_PORT, true);
+    conf.set(OZONE_SCM_DATANODE_ID_DIR, dbDir.getAbsolutePath());
+    final WitnessedContainerMetadataStore store = WitnessedContainerMetadataStoreImpl.get(conf);
+    try {
+      final Table<PipelineID, PipelineCreateInfoProto> table = store.getPipelineCreateInfoTable();
+      final ContainerController controller = new ContainerController(
+          ContainerSet.newRwContainerSet(store, 1000), Collections.emptyMap());
+      final DatanodeDetails datanode = MockPipeline.createPipeline(1).getFirstNode();
+      final PipelineID pipelineID = PipelineID.randomId();
+
+      final XceiverServerRatis first = newServer(datanode, conf, controller, null);
+      try {
+        first.addGroup(pipelineID, ReplicationType.RATIS, Collections.singletonList(datanode),
+            Collections.singletonList(0), true);
+        assertTrue(table.get(pipelineID).getDrEnabled());
+      } finally {
+        first.stop();
+      }
+
+      // restart: the DR flag is reloaded from the persisted PipelineCreateInfo
+      final XceiverServerRatis s = newServer(datanode, conf, controller, mock(StateContext.class, RETURNS_DEEP_STUBS));
+      try {
+        assertTrue(s.isDrEnabled(pipelineID));
+        assertReplicationType(ReplicationType.RATIS, pipelineID, s);
+
+        s.removeGroup(pipelineID.getGroupId(), null);
+        assertNull(table.get(pipelineID));
+        assertFalse(s.isDrEnabled(pipelineID));
+      } finally {
+        s.stop();
+      }
+    } finally {
+      store.stop();
+    }
+  }
+
   private static ReplicationType getReplicationType(Table<PipelineID, PipelineCreateInfoProto> table,
       PipelineID pipelineID) throws IOException {
     final PipelineCreateInfoProto info = table.get(pipelineID);

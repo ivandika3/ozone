@@ -80,6 +80,7 @@ public class ContainerSet implements Iterable<Container<?>> {
   private final ConcurrentHashMap<Long, Long> recoveringContainerMap = new ConcurrentHashMap<>();
   private final Clock clock;
   private long recoveringTimeout;
+  private final AtomicBoolean containerSetLoaded = new AtomicBoolean(false);
   @Nullable
   private final WitnessedContainerMetadataStore containerMetadataStore;
   // Handler that will be invoked when a scan of a container in this set is requested.
@@ -107,6 +108,17 @@ public class ContainerSet implements Iterable<Container<?>> {
 
   public long getCurrentTime() {
     return clock.millis();
+  }
+
+  /**
+   * Mark that all the containers on disk have been loaded into this set.
+   */
+  public void markContainerSetLoaded() {
+    containerSetLoaded.set(true);
+  }
+
+  public boolean isContainerSetLoaded() {
+    return containerSetLoaded.get();
   }
 
   @Nullable

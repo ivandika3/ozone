@@ -36,6 +36,7 @@ import org.apache.hadoop.hdds.utils.db.managed.ManagedColumnFamilyOptions;
 import org.apache.hadoop.ozone.container.common.helpers.BlockData;
 import org.apache.hadoop.ozone.container.common.statemachine.DatanodeConfiguration;
 import org.apache.hadoop.ozone.container.common.utils.db.DatanodeDBProfile;
+import org.apache.hadoop.ozone.container.dr.DRBlockDeltaRecord;
 import org.rocksdb.RocksDBException;
 
 /**
@@ -51,6 +52,7 @@ import org.rocksdb.RocksDBException;
  *                   ...
  * - deleted_blocks: containerID | blockID
  * - delete_txns:    containerID | TransactionID
+ * - dr_block_delta: containerID | blockCommitSequenceID | localID
  * <p>
  * The keys would be encoded in a fix-length encoding style in order to
  * utilize the "Prefix Seek" feature from Rocksdb to optimize seek.
@@ -93,6 +95,13 @@ public class DatanodeSchemaThreeDBDefinition extends AbstractDatanodeDBDefinitio
           FixedLengthStringCodec.get(),
           BlockData.getCodec());
 
+  public static final DBColumnFamilyDefinition<String, DRBlockDeltaRecord>
+      DR_BLOCK_DELTA =
+      new DBColumnFamilyDefinition<>(
+          "dr_block_delta",
+          FixedLengthStringCodec.get(),
+          DRBlockDeltaRecord.getCodec());
+
   private static String separator = "";
 
   private static final Map<String, DBColumnFamilyDefinition<?, ?>>
@@ -101,7 +110,8 @@ public class DatanodeSchemaThreeDBDefinition extends AbstractDatanodeDBDefinitio
          METADATA,
          DELETE_TRANSACTION,
          FINALIZE_BLOCKS,
-         LAST_CHUNK_INFO);
+         LAST_CHUNK_INFO,
+         DR_BLOCK_DELTA);
 
   public DatanodeSchemaThreeDBDefinition(String dbPath,
       ConfigurationSource config) {
@@ -122,6 +132,7 @@ public class DatanodeSchemaThreeDBDefinition extends AbstractDatanodeDBDefinitio
     setCfOptions(config, dbProfile, optionsPath, DELETE_TRANSACTION);
     setCfOptions(config, dbProfile, optionsPath, FINALIZE_BLOCKS);
     setCfOptions(config, dbProfile, optionsPath, LAST_CHUNK_INFO);
+    setCfOptions(config, dbProfile, optionsPath, DR_BLOCK_DELTA);
   }
 
   @Override
@@ -144,6 +155,11 @@ public class DatanodeSchemaThreeDBDefinition extends AbstractDatanodeDBDefinitio
   public DBColumnFamilyDefinition<String, BlockData>
       getLastChunkInfoColumnFamily() {
     return LAST_CHUNK_INFO;
+  }
+
+  @Override
+  public DBColumnFamilyDefinition<String, DRBlockDeltaRecord> getDRBlockDeltaColumnFamily() {
+    return DR_BLOCK_DELTA;
   }
 
   public DBColumnFamilyDefinition<String, DeletedBlocksTransaction>

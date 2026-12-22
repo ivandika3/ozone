@@ -153,6 +153,7 @@ message SCMHeartbeatRequestProto {
   optional LayoutVersionProto dataNodeLayoutVersion = 9 [deprecated = true];
   optional CommandQueueReportProto commandQueueReport = 10;
   optional DatanodeVersionProto datanodeVersion = 11;
+  repeated DRContainerReplicationReportProto drContainerReplicationReports = 1100;
 }
 
 message CommandQueueReportProto {
@@ -251,6 +252,52 @@ message ContainerReplicaProto {
   optional int32 replicaIndex = 14;
   optional bool isEmpty = 15 [default = false];
   optional int64 dataChecksum = 16;
+  optional bool isDRReplica = 1003 [default = false];
+  // DR assignment epoch that created this replica. isDRReplica describes the
+  // replica's current identity: true means the replica is still DR and
+  // must be hidden from normal placement. drAssignmentEpoch records that this
+  // container replica was created by a DR assignment; it can remain set after
+  // promotion clears isDRReplica so SCM can identify that the normal replica
+  // came from the expected DR assignment.
+  optional uint64 drAssignmentEpoch = 1004;
+  optional bool drEnabled = 1005 [default = false];
+}
+
+message DRContainerReplicationReportProto {
+  enum Status {
+    UNKNOWN = 0;
+    STREAMING = 1;
+    CAUGHT_UP = 2;
+    FAILED = 3;
+    NO_NEW_DELTAS = 4;
+    FALLBACK_REQUIRED = 5;
+    CAUGHT_UP_CLOSED = 6;
+    REASSIGNMENT_REQUIRED = 7;
+    CHECKSUM_VALIDATED = 8;
+    CHECKSUM_MISMATCH = 9;
+  }
+  required int64 containerID = 1;
+  required DatanodeDetailsProto source = 2;
+  required DatanodeDetailsProto target = 3;
+  required uint64 assignmentEpoch = 4;
+  // Target replication watermark. At CAUGHT_UP_CLOSED this has advanced to
+  // sourceBlockCommitSequenceId; checksum validation derives its BCSID from
+  // the target's live blocks instead.
+  required uint64 durableBlockCommitSequenceId = 5;
+  // Source progress. At CAUGHT_UP_CLOSED this is the physical final BCSID,
+  // including trailing non-EOF PutBlocks.
+  optional uint64 sourceBlockCommitSequenceId = 6;
+  optional int64 latestSourcePutBlockTime = 7;
+  optional int64 reportTime = 8;
+  optional Status status = 9 [default = UNKNOWN];
+  optional string message = 10;
+  optional int64 oldestUnrecoveredPutBlockTime = 11;
+  optional int64 lastDurableUpdateTime = 12;
+  optional string activeSourceUuid = 13;
+  optional string lastFailedSourceUuid = 14;
+  optional string failureCode = 15;
+  optional uint64 bytesApplied = 16 [default = 0];
+  optional uint64 batchesApplied = 17 [default = 0];
 }
 
 message CommandStatusReportsProto {
@@ -346,6 +393,14 @@ message SCMCommandProto {
     reconstructECContainersCommand = 11;
     reconcileContainerCommand = 12;
     finalizeNewDatanodeVersionCommand = 13;
+
+    drPromoteTargetContainerCommand = 1200;
+    drCleanupStaleTargetContainerCommand = 1201;
+    reserved 1202;
+    reserved "drFallbackCopyTargetContainerCommand";
+    drValidateTargetContainerCommand = 1203;
+    drStartTargetContainerReplicationCommand = 1204;
+    drCleanupSourceDeltasCommand = 1205;
   }
   // TODO: once we start using protoc 3.x, refactor this message using "oneof"
   required Type commandType = 1;
@@ -369,6 +424,14 @@ message SCMCommandProto {
   optional int64 term = 15;
   optional string encodedToken = 16;
   optional int64 deadlineMsSinceEpoch = 17;
+
+  optional DRPromoteTargetContainerCommandProto drPromoteTargetContainerCommandProto = 1200;
+  optional DRCleanupStaleTargetContainerCommandProto drCleanupStaleTargetContainerCommandProto = 1201;
+  reserved 1202;
+  reserved "drFallbackCopyTargetContainerCommandProto";
+  optional DRValidateTargetContainerCommandProto drValidateTargetContainerCommandProto = 1203;
+  optional DRStartTargetContainerReplicationCommandProto drStartTargetContainerReplicationCommandProto = 1204;
+  optional DRCleanupSourceDeltasCommandProto drCleanupSourceDeltasCommandProto = 1205;
 }
 
 /**
@@ -453,6 +516,47 @@ message ReplicateContainerCommandProto {
   optional uint32 apparentVersion = 7;
 }
 
+message DRStartTargetContainerReplicationCommandProto {
+  required int64 containerID = 1;
+  repeated DatanodeDetailsProto sources = 2;
+  required DatanodeDetailsProto target = 3;
+  required int64 cmdId = 4;
+  required uint64 assignmentEpoch = 5;
+}
+
+message DRCleanupSourceDeltasCommandProto {
+  required int64 containerID = 1;
+  required int64 cmdId = 2;
+  required uint64 sourceFinalBlockCommitSequenceId = 3;
+  required uint64 assignmentEpoch = 4;
+}
+
+message DRCleanupStaleTargetContainerCommandProto {
+  required int64 containerID = 1;
+  required int64 cmdId = 2;
+  required uint64 assignmentEpoch = 3;
+}
+
+message DRPromoteTargetContainerCommandProto {
+  required int64 containerID = 1;
+  required int64 cmdId = 2;
+  required uint64 assignmentEpoch = 3;
+  required uint64 finalBlockCommitSequenceId = 4;
+}
+
+message DRValidateTargetContainerCommandProto {
+  required int64 containerID = 1;
+  required int64 cmdId = 2;
+  required uint64 assignmentEpoch = 3;
+  // Physical BCSID of the closed source, including non-EOF PutBlocks. The
+  // target must have adopted this BCSID before validation and promotion.
+  required uint64 finalBlockCommitSequenceId = 4;
+  // The target derives the validation BCSID from its live blocks when this
+  // command runs, then requests the source checksum at that BCSID.
+  required DatanodeDetailsProto source = 5;
+  required DatanodeDetailsProto target = 6;
+}
+
 /**
 * This command asks the datanode to reconstruct the missing EC containers by
 * using remaining containers from sources.
@@ -482,6 +586,7 @@ message CreatePipelineCommandProto {
   repeated DatanodeDetailsProto datanode = 4;
   required int64 cmdId = 5;
   repeated int32 priority = 6;
+  optional bool drEnabled = 7 [default = false];
 }
 
 /**

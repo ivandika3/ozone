@@ -33,9 +33,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 import org.apache.hadoop.hdds.HddsConfigKeys;
 import org.apache.hadoop.hdds.HddsUtils;
 import org.apache.hadoop.hdds.client.BlockID;
@@ -52,6 +54,7 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolPro
 import org.apache.hadoop.hdds.scm.container.common.helpers.ContainerNotOpenException;
 import org.apache.hadoop.hdds.scm.container.common.helpers.InvalidContainerStateException;
 import org.apache.hadoop.hdds.scm.container.common.helpers.StorageContainerException;
+import org.apache.hadoop.hdds.scm.pipeline.PipelineID;
 import org.apache.hadoop.hdds.security.token.NoopTokenVerifier;
 import org.apache.hadoop.hdds.security.token.TokenVerifier;
 import org.apache.hadoop.hdds.server.OzoneProtocolMessageDispatcher;
@@ -120,6 +123,7 @@ public class HddsDispatcher implements ContainerDispatcher, Auditor {
   private ContainerMetrics metrics;
   private final TokenVerifier tokenVerifier;
   private long slowOpThresholdNs;
+  private Predicate<PipelineID> pipelineDrEnabled = pipelineID -> false;
   // missing EC containers whose close was requested from SCM with an immediate heartbeat
   private final Set<Long> missingEcCloseRequested = ConcurrentHashMap.newKeySet();
 
@@ -155,6 +159,10 @@ public class HddsDispatcher implements ContainerDispatcher, Auditor {
             LOG,
             HddsUtils::processForDebug,
             HddsUtils::processForDebug);
+  }
+
+  public void setPipelineDrEnabled(Predicate<PipelineID> pipelineDrEnabled) {
+    this.pipelineDrEnabled = Objects.requireNonNull(pipelineDrEnabled, "pipelineDrEnabled == null");
   }
 
   @Override
@@ -532,6 +540,7 @@ public class HddsDispatcher implements ContainerDispatcher, Auditor {
     ContainerType containerType =
         ContainerProtos.ContainerType.KeyValueContainer;
     createRequest.setContainerType(containerType);
+    createRequest.setDrEnabled(isPipelineDrEnabled(containerRequest));
 
     if (containerRequest.hasWriteChunk()) {
       createRequest.setReplicaIndex(
@@ -557,6 +566,18 @@ public class HddsDispatcher implements ContainerDispatcher, Auditor {
     // We need to get container type from the containerRequest.
     Handler handler = getHandler(containerType);
     return handler.handle(requestBuilder.build(), null, dispatcherContext);
+  }
+
+  private boolean isPipelineDrEnabled(ContainerCommandRequestProto request) {
+    if (!request.hasPipelineID() || request.getPipelineID().isEmpty()) {
+      return false;
+    }
+    try {
+      return pipelineDrEnabled.test(PipelineID.valueOf(UUID.fromString(request.getPipelineID())));
+    } catch (IllegalArgumentException e) {
+      LOG.debug("Invalid pipeline ID {} in request", request.getPipelineID(), e);
+      return false;
+    }
   }
 
   private void validateToken(

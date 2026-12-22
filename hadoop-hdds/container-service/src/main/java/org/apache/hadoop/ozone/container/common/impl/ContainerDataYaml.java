@@ -17,6 +17,9 @@
 
 package org.apache.hadoop.ozone.container.common.impl;
 
+import static org.apache.hadoop.ozone.OzoneConsts.DR_ASSIGNMENT_EPOCH;
+import static org.apache.hadoop.ozone.OzoneConsts.DR_ENABLED;
+import static org.apache.hadoop.ozone.OzoneConsts.DR_REPLICA;
 import static org.apache.hadoop.ozone.OzoneConsts.REPLICATION_TYPE;
 import static org.apache.hadoop.ozone.OzoneConsts.REPLICA_INDEX;
 import static org.apache.hadoop.ozone.container.keyvalue.KeyValueContainerData.KEYVALUE_YAML_TAG;
@@ -73,13 +76,19 @@ public final class ContainerDataYaml {
    * Creates a .container file in yaml format.
    */
   public static void createContainerFile(ContainerData containerData, File containerFile) throws IOException {
+    final boolean withReplicaIndex = containerData.getReplicaIndex() > 0;
     // Create Yaml for given container type
-    final Yaml yaml = getYamlForContainerType(containerData.getContainerType(), containerData.getReplicaIndex() > 0);
-    // Compute Checksum and update ContainerData
+    final Yaml yaml = getYamlForContainerType(containerData.getContainerType(), withReplicaIndex);
+    // Compute Checksum and update ContainerData.
+    // DR fields are excluded from the checksum, so that datanodes without DR support can still verify it.
     containerData.computeAndSetContainerFileChecksum(yaml);
 
     // Write the ContainerData with checksum to Yaml file.
-    YamlUtils.dump(yaml, containerData, containerFile, LOG);
+    final Yaml yamlForWriting = containerData.isDrEnabled() || containerData.hasDrReplicaFields()
+        ? getYamlForContainerType(containerData.getContainerType(), withReplicaIndex,
+            containerData.isDrEnabled(), containerData.hasDrReplicaFields())
+        : yaml;
+    YamlUtils.dump(yamlForWriting, containerData, containerFile, LOG);
   }
 
   /**
@@ -159,6 +168,18 @@ public final class ContainerDataYaml {
   public static Yaml getYamlForContainerType(ContainerType containerType,
       boolean withReplicaIndex)
       throws StorageContainerException {
+    return getYamlForContainerType(containerType, withReplicaIndex, false, false);
+  }
+
+  /**
+   * Same as {@link #getYamlForContainerType(ContainerType, boolean)}, optionally including the DR fields.
+   *
+   * @param withDREnabled include {@link OzoneConsts#DR_ENABLED}
+   * @param withDRReplicaFields include {@link OzoneConsts#DR_REPLICA} and {@link OzoneConsts#DR_ASSIGNMENT_EPOCH}
+   */
+  public static Yaml getYamlForContainerType(ContainerType containerType,
+      boolean withReplicaIndex, boolean withDREnabled, boolean withDRReplicaFields)
+      throws StorageContainerException {
     PropertyUtils propertyUtils = new PropertyUtils();
     propertyUtils.setBeanAccess(BeanAccess.FIELD);
     propertyUtils.setAllowReadOnlyProperties(true);
@@ -169,6 +190,15 @@ public final class ContainerDataYaml {
       if (withReplicaIndex) {
         yamlFields = new ArrayList<>(yamlFields);
         yamlFields.add(REPLICA_INDEX);
+      }
+      if (withDREnabled) {
+        yamlFields = new ArrayList<>(yamlFields);
+        yamlFields.add(DR_ENABLED);
+      }
+      if (withDRReplicaFields) {
+        yamlFields = new ArrayList<>(yamlFields);
+        yamlFields.add(DR_REPLICA);
+        yamlFields.add(DR_ASSIGNMENT_EPOCH);
       }
       Representer representer = new ContainerDataRepresenter(yamlFields);
       representer.setPropertyUtils(propertyUtils);
@@ -284,6 +314,12 @@ public final class ContainerDataYaml {
         kvData.setContainerFileChecksum((String) nodes.get(OzoneConsts.CHECKSUM));
         Long timestamp = (Long) nodes.get(OzoneConsts.DATA_SCAN_TIMESTAMP);
         kvData.setDataScanTimestamp(timestamp);
+        Boolean drEnabled = (Boolean) nodes.get(DR_ENABLED);
+        kvData.setDrEnabled(drEnabled != null && drEnabled);
+        Boolean drReplica = (Boolean) nodes.get(DR_REPLICA);
+        kvData.setDrReplica(drReplica != null && drReplica);
+        Long drAssignmentEpoch = (Long) nodes.get(DR_ASSIGNMENT_EPOCH);
+        kvData.setDrAssignmentEpoch(drAssignmentEpoch != null ? drAssignmentEpoch : 0L);
         String state = (String) nodes.get(OzoneConsts.STATE);
         kvData
             .setState(ContainerProtos.ContainerDataProto.State.valueOf(state));

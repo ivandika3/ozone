@@ -70,7 +70,7 @@ public class KeyValueContainerIntegrityTestBase {
   protected static final int CHUNK_LEN = 3 * UNIT_LEN;
   protected static final int CHUNKS_PER_BLOCK = 4;
 
-  void initTestData(ContainerTestVersionInfo versionInfo) throws Exception {
+  protected void initTestData(ContainerTestVersionInfo versionInfo) throws Exception {
     LOG.info("new {} for {}", getClass().getSimpleName(), versionInfo);
     this.conf = new OzoneConfiguration();
     ContainerTestVersionInfo.setTestSchemaVersion(

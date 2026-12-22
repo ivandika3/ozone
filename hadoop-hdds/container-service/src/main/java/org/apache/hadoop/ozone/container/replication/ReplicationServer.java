@@ -23,6 +23,7 @@ import static org.apache.hadoop.hdds.conf.ConfigTag.SCM;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
+import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadFactory;
@@ -37,6 +38,7 @@ import org.apache.hadoop.hdds.security.x509.certificate.client.CertificateClient
 import org.apache.hadoop.hdds.tracing.GrpcServerInterceptor;
 import org.apache.hadoop.hdds.utils.HddsServerUtil;
 import org.apache.hadoop.ozone.OzoneConsts;
+import org.apache.hadoop.ozone.container.dr.ContainerDRReplicationConfig;
 import org.apache.ratis.thirdparty.io.grpc.Server;
 import org.apache.ratis.thirdparty.io.grpc.ServerInterceptors;
 import org.apache.ratis.thirdparty.io.grpc.netty.GrpcSslContexts;
@@ -63,15 +65,31 @@ public class ReplicationServer {
 
   private int port;
   private final ContainerImporter importer;
+  @Nullable
+  private final ContainerDRReplicationConfig drConfig;
+  @Nullable
+  private final DRContainerReplicationSource drSource;
 
   private ThreadPoolExecutor executor;
+  private final ThreadPoolExecutor drBlockExecutor;
 
   public ReplicationServer(ReplicationConfig replicationConfig,
       SecurityConfig secConf, CertificateClient caClient,
       ContainerImporter importer, String threadNamePrefix) {
+    this(replicationConfig, secConf, caClient, importer, threadNamePrefix, null, null);
+  }
+
+  @SuppressWarnings("checkstyle:ParameterNumber")
+  public ReplicationServer(ReplicationConfig replicationConfig,
+      SecurityConfig secConf, CertificateClient caClient,
+      ContainerImporter importer, String threadNamePrefix,
+      @Nullable ContainerDRReplicationConfig drConfig,
+      @Nullable DRContainerReplicationSource drSource) {
     this.secConf = secConf;
     this.caClient = caClient;
     this.importer = importer;
+    this.drConfig = drConfig;
+    this.drSource = drSource;
     this.port = replicationConfig.getPort();
 
     int replicationServerWorkers =
@@ -93,12 +111,26 @@ public class ReplicationServer {
         TimeUnit.SECONDS,
         new LinkedBlockingQueue<>(replicationQueueLimit),
         threadFactory);
+    ThreadFactory drBlockThreadFactory = new ThreadFactoryBuilder()
+        .setDaemon(true)
+        .setNameFormat(threadNamePrefix + "DRBlockReader-%d")
+        .build();
+    int drBlockWorkers = drConfig == null ? replicationServerWorkers : drConfig.getMaxStreams();
+    int drBlockQueueLimit = drConfig == null ? replicationQueueLimit : drConfig.getQueueLimit();
+    this.drBlockExecutor = new ThreadPoolExecutor(
+        drBlockWorkers,
+        drBlockWorkers,
+        60,
+        TimeUnit.SECONDS,
+        new LinkedBlockingQueue<>(drBlockQueueLimit),
+        drBlockThreadFactory);
 
     init();
   }
 
   public void init() {
-    GrpcReplicationService grpcReplicationService = new GrpcReplicationService(importer);
+    GrpcReplicationService grpcReplicationService =
+        new GrpcReplicationService(importer, drBlockExecutor, drSource, drConfig);
     NettyServerBuilder nettyServerBuilder = NettyServerBuilder.forPort(port)
         .maxInboundMessageSize(OzoneConsts.OZONE_SCM_CHUNK_MAX_SIZE)
         .addService(ServerInterceptors.intercept(
@@ -141,9 +173,14 @@ public class ReplicationServer {
     try {
       executor.shutdown();
       executor.awaitTermination(5L, TimeUnit.SECONDS);
+      drBlockExecutor.shutdown();
+      if (!drBlockExecutor.awaitTermination(1L, TimeUnit.SECONDS)) {
+        drBlockExecutor.shutdownNow();
+      }
       server.shutdown().awaitTermination(10L, TimeUnit.SECONDS);
     } catch (InterruptedException ex) {
       LOG.warn("{} couldn't be stopped gracefully", getClass().getSimpleName());
+      drBlockExecutor.shutdownNow();
       Thread.currentThread().interrupt();
     }
   }

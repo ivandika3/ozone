@@ -268,6 +268,7 @@ message ContainerDataProto {
   optional int64 blockCount = 8;
   optional State state = 9 [default = OPEN];
   optional ContainerType containerType = 10 [default = KeyValueContainer];
+  optional bool drEnabled = 1100 [default = false];
 }
 
 message Container2BCSIDMapProto {
@@ -286,6 +287,10 @@ message CreateContainerRequestProto {
   optional ContainerType containerType = 3 [default = KeyValueContainer];
   optional int32 replicaIndex = 4;
   optional ContainerDataProto.State state = 5;
+
+  optional bool drReplica = 1100;
+  optional int64 drAssignmentEpoch = 1101;
+  optional bool drEnabled = 1102 [default = false];
 }
 
 message CreateContainerResponseProto {
@@ -335,6 +340,15 @@ message BlockData {
   repeated KeyValue metadata = 3;
   repeated ChunkInfo chunks = 4;
   optional int64 size = 5;
+}
+
+message DRBlockDeltaRecord {
+  required int64 containerID = 1;
+  required int64 blockCommitSequenceId = 2;
+  required int64 localID = 3;
+  required int64 committedLength = 4;
+  required int64 putBlockTime = 5;
+  optional BlockData blockData = 6;
 }
 
 // Block Messages.
@@ -578,6 +592,79 @@ message SendContainerRequest {
 message SendContainerResponse {
 }
 
+message DRContainerDeltaRequestProto {
+  required int64 containerID = 1;
+  required uint64 fromBlockCommitSequenceId = 2;
+  optional uint32 maxRecords = 3;
+  optional uint64 maxBytes = 4;
+  optional uint64 assignmentEpoch = 5;
+  optional uint64 maxSerializedBytes = 6;
+}
+
+message DRContainerDeltaResponseProto {
+  enum Status {
+    DR_DELTA_UNKNOWN = 0;
+    DR_DELTA_OK = 1;
+    DR_DELTA_NO_NEW_DELTAS = 2;
+    DR_DELTA_CONTAINER_NOT_FOUND = 3;
+    DR_DELTA_TABLE_UNAVAILABLE = 4;
+    DR_DELTA_GAP = 5;
+    DR_DELTA_CLEANED_UP = 6;
+  }
+
+  required int64 containerID = 1;
+  repeated DRBlockDeltaRecord delta = 2;
+  optional uint64 sourceBlockCommitSequenceId = 3;
+  optional int64 oldestUnrecoveredPutBlockTime = 4;
+  optional Status status = 5 [default = DR_DELTA_UNKNOWN];
+  optional string statusReason = 6;
+  optional ContainerDataProto.State sourceContainerState = 7;
+  optional uint64 sourceFinalBlockCommitSequenceId = 8;
+  optional uint64 oldestAvailableDeltaBlockCommitSequenceId = 9;
+}
+
+message DRFetchBlockRequestProto {
+  required int64 containerID = 1;
+  required uint64 assignmentEpoch = 2;
+  required BlockData blockData = 3;
+  optional uint64 maxResponseBytes = 4;
+}
+
+message DRChunkPayloadProto {
+  required DatanodeBlockID blockID = 1;
+  required ChunkInfo chunkData = 2;
+  required bytes data = 3;
+}
+
+message DRFetchBlockResponseProto {
+  required int64 containerID = 1;
+  required uint64 assignmentEpoch = 2;
+  required DatanodeBlockID blockID = 3;
+  repeated DRChunkPayloadProto chunk = 4;
+  optional bool endOfBlock = 5 [default = false];
+}
+
+message DRContainerChecksumRequestProto {
+  required int64 containerID = 1;
+  // Physical BCSID of the closed source, including non-EOF PutBlocks.
+  required uint64 expectedFinalBlockCommitSequenceId = 2;
+  // A newer version supports calculating all earlier versions.
+  required uint32 currentChecksumVersion = 3;
+  // Latest retained EOF delta to include in the checksum. This may be lower
+  // than the final BCSID when trailing non-EOF PutBlocks exist.
+  required uint64 validationBlockCommitSequenceId = 4;
+}
+
+message DRContainerChecksumResponseProto {
+  required int64 containerID = 1;
+  // Physical BCSID of the closed source, including non-EOF PutBlocks.
+  required uint64 finalBlockCommitSequenceId = 2;
+  required uint32 checksumVersion = 3;
+  required bytes containerDataChecksum = 4;
+  // Latest retained EOF delta encoded in containerDataChecksum.
+  required uint64 validationBlockCommitSequenceId = 5;
+}
+
 // Each chunk contains multiple checksums. This message aggregates them into one checksum for the whole chunk.
 message ChunkMerkleTree {
   optional int64 offset = 1;
@@ -616,6 +703,9 @@ service IntraDatanodeProtocolService {
   rpc download (CopyContainerRequestProto) returns (stream CopyContainerResponseProto);
   // Push a container tar from a source datanode to a target datanode.
   rpc upload (stream SendContainerRequest) returns (SendContainerResponse);
+  rpc getDRContainerDeltaBatch (DRContainerDeltaRequestProto) returns (DRContainerDeltaResponseProto);
+  rpc fetchDRBlock (DRFetchBlockRequestProto) returns (stream DRFetchBlockResponseProto);
+  rpc getDRContainerChecksum (DRContainerChecksumRequestProto) returns (DRContainerChecksumResponseProto);
 }
 
 message ContainerCreateInfo {

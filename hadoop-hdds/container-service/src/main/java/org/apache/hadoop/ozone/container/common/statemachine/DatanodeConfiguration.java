@@ -90,6 +90,12 @@ public class DatanodeConfiguration extends ReconfigurableConfig {
 
   public static final String WAIT_ON_ALL_FOLLOWERS = "hdds.datanode.wait.on.all.followers";
   public static final String CONTAINER_SCHEMA_V3_ENABLED = "hdds.datanode.container.schema.v3.enabled";
+  public static final String DR_BLOCK_DELTA_RETENTION_ENABLED = "hdds.datanode.dr.block.delta.retention.enabled";
+  public static final String DR_BLOCK_DELTA_RETENTION_PERIOD = "hdds.datanode.dr.block.delta.retention.period";
+  public static final String DR_BLOCK_DELTA_RETENTION_SERVICE_INTERVAL =
+      "hdds.datanode.dr.block.delta.retention.service.interval";
+  public static final String DR_BLOCK_DELTA_RETENTION_MAX_RECORDS_PER_INTERVAL =
+      "hdds.datanode.dr.block.delta.retention.max.records.per.interval";
   public static final String CONTAINER_CHECKSUM_LOCK_STRIPES_KEY = "hdds.datanode.container.checksum.lock.stripes";
   public static final String CONTAINER_CLIENT_CACHE_SIZE = "hdds.datanode.container.client.cache.size";
   public static final String CONTAINER_CLIENT_CACHE_STALE_THRESHOLD =
@@ -123,6 +129,9 @@ public class DatanodeConfiguration extends ReconfigurableConfig {
           .plus(DISK_CHECK_TIMEOUT_DEFAULT);
 
   static final boolean CONTAINER_SCHEMA_V3_ENABLED_DEFAULT = true;
+  static final Duration DR_BLOCK_DELTA_RETENTION_PERIOD_DEFAULT = Duration.ofDays(3);
+  static final Duration DR_BLOCK_DELTA_RETENTION_SERVICE_INTERVAL_DEFAULT = Duration.ofHours(1);
+  static final long DR_BLOCK_DELTA_RETENTION_MAX_RECORDS_PER_INTERVAL_DEFAULT = 100000L;
   static final long ROCKSDB_LOG_MAX_FILE_SIZE_BYTES_DEFAULT = 32 * 1024 * 1024;
   static final int ROCKSDB_LOG_MAX_FILE_NUM_DEFAULT = 64;
   // one hour
@@ -294,6 +303,42 @@ public class DatanodeConfiguration extends ReconfigurableConfig {
               "container Unit could be defined with postfix (ns,ms,s,m,h,d)."
   )
   private Duration recoveringContainerScrubInterval = Duration.ofMinutes(10);
+
+  @Config(key = DR_BLOCK_DELTA_RETENTION_ENABLED,
+      type = ConfigType.BOOLEAN,
+      defaultValue = "true",
+      tags = { DATANODE, ConfigTag.DELETION },
+      description = "Whether the datanode periodically cleans up old DR block "
+          + "delta records for closed or quasi-closed source containers."
+  )
+  private boolean drBlockDeltaRetentionEnabled = true;
+
+  @Config(key = DR_BLOCK_DELTA_RETENTION_PERIOD,
+      type = ConfigType.TIME,
+      defaultValue = "3d",
+      tags = { DATANODE, ConfigTag.DELETION },
+      description = "Minimum age of the newest DR block delta record before "
+          + "all delta records for a closed or quasi-closed source container "
+          + "can be removed."
+  )
+  private Duration drBlockDeltaRetentionPeriod = DR_BLOCK_DELTA_RETENTION_PERIOD_DEFAULT;
+
+  @Config(key = DR_BLOCK_DELTA_RETENTION_SERVICE_INTERVAL,
+      type = ConfigType.TIME,
+      defaultValue = "1h",
+      tags = { DATANODE, ConfigTag.DELETION },
+      description = "Interval between DR block delta retention scans."
+  )
+  private Duration drBlockDeltaRetentionServiceInterval = DR_BLOCK_DELTA_RETENTION_SERVICE_INTERVAL_DEFAULT;
+
+  @Config(key = DR_BLOCK_DELTA_RETENTION_MAX_RECORDS_PER_INTERVAL,
+      type = ConfigType.LONG,
+      defaultValue = "100000",
+      tags = { DATANODE, ConfigTag.DELETION },
+      description = "Maximum number of DR block delta records inspected by "
+          + "one retention scan."
+  )
+  private long drBlockDeltaRetentionMaxRecordsPerInterval = DR_BLOCK_DELTA_RETENTION_MAX_RECORDS_PER_INTERVAL_DEFAULT;
 
   /**
    * The maximum time to wait for acquiring the container lock when processing
@@ -873,6 +918,26 @@ public class DatanodeConfiguration extends ReconfigurableConfig {
       streamReadFileIdleTimeout = STREAM_READ_FILE_IDLE_TIMEOUT_DEFAULT;
     }
 
+    if (drBlockDeltaRetentionPeriod.isNegative() || drBlockDeltaRetentionPeriod.isZero()) {
+      LOG.warn(DR_BLOCK_DELTA_RETENTION_PERIOD + " must be greater than zero and was set to {}. Defaulting to {}",
+          drBlockDeltaRetentionPeriod, DR_BLOCK_DELTA_RETENTION_PERIOD_DEFAULT);
+      drBlockDeltaRetentionPeriod = DR_BLOCK_DELTA_RETENTION_PERIOD_DEFAULT;
+    }
+
+    if (drBlockDeltaRetentionServiceInterval.isNegative() || drBlockDeltaRetentionServiceInterval.isZero()) {
+      LOG.warn(DR_BLOCK_DELTA_RETENTION_SERVICE_INTERVAL + " must be greater than zero and was set to {}. "
+              + "Defaulting to {}",
+          drBlockDeltaRetentionServiceInterval, DR_BLOCK_DELTA_RETENTION_SERVICE_INTERVAL_DEFAULT);
+      drBlockDeltaRetentionServiceInterval = DR_BLOCK_DELTA_RETENTION_SERVICE_INTERVAL_DEFAULT;
+    }
+
+    if (drBlockDeltaRetentionMaxRecordsPerInterval <= 0) {
+      LOG.warn(DR_BLOCK_DELTA_RETENTION_MAX_RECORDS_PER_INTERVAL + " must be greater than zero and was set to {}. "
+              + "Defaulting to {}",
+          drBlockDeltaRetentionMaxRecordsPerInterval, DR_BLOCK_DELTA_RETENTION_MAX_RECORDS_PER_INTERVAL_DEFAULT);
+      drBlockDeltaRetentionMaxRecordsPerInterval = DR_BLOCK_DELTA_RETENTION_MAX_RECORDS_PER_INTERVAL_DEFAULT;
+    }
+
     if (rocksdbLogMaxFileSize < 0) {
       LOG.warn(ROCKSDB_LOG_MAX_FILE_SIZE_BYTES_KEY +
               " must be no less than zero and was set to {}. Defaulting to {}",
@@ -966,6 +1031,38 @@ public class DatanodeConfiguration extends ReconfigurableConfig {
 
   public void setRecoveringContainerScrubInterval(Duration duration) {
     recoveringContainerScrubInterval = duration;
+  }
+
+  public boolean isDrBlockDeltaRetentionEnabled() {
+    return drBlockDeltaRetentionEnabled;
+  }
+
+  public void setDrBlockDeltaRetentionEnabled(boolean enabled) {
+    drBlockDeltaRetentionEnabled = enabled;
+  }
+
+  public Duration getDrBlockDeltaRetentionPeriod() {
+    return drBlockDeltaRetentionPeriod;
+  }
+
+  public void setDrBlockDeltaRetentionPeriod(Duration retentionPeriod) {
+    drBlockDeltaRetentionPeriod = retentionPeriod;
+  }
+
+  public Duration getDrBlockDeltaRetentionServiceInterval() {
+    return drBlockDeltaRetentionServiceInterval;
+  }
+
+  public void setDrBlockDeltaRetentionServiceInterval(Duration interval) {
+    drBlockDeltaRetentionServiceInterval = interval;
+  }
+
+  public long getDrBlockDeltaRetentionMaxRecordsPerInterval() {
+    return drBlockDeltaRetentionMaxRecordsPerInterval;
+  }
+
+  public void setDrBlockDeltaRetentionMaxRecordsPerInterval(long maxRecords) {
+    drBlockDeltaRetentionMaxRecordsPerInterval = maxRecords;
   }
 
   public int getBlockDeletionLimit() {

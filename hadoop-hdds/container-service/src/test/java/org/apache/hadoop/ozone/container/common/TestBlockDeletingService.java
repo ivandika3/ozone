@@ -574,6 +574,25 @@ public class TestBlockDeletingService {
   }
 
   @ContainerTestVersionInfo.ContainerTest
+  public void testDrReplicaIsNotSelectedForBlockDeletion(ContainerTestVersionInfo versionInfo) throws Exception {
+    setLayoutAndSchemaForTest(versionInfo);
+    ContainerSet containerSet = newContainerSet();
+    KeyValueContainerData data = createToDeleteBlocks(containerSet, 1, 1);
+    KeyValueHandler keyValueHandler = ContainerTestUtils.getKeyValueHandler(conf, datanodeUuid, containerSet,
+        volumeSet, ContainerMetrics.create(conf));
+    createBlockDeletingService(containerSet, conf, keyValueHandler);
+    blockDeletingService.start();
+    GenericTestUtils.waitFor(blockDeletingService::isStarted, 100, 3000);
+    assertThat(blockDeletingService.chooseContainerForBlockDeletion(1,
+        new TopNOrderedContainerDeletionChoosingPolicy())).hasSize(1);
+
+    data.setDrReplica(true);
+
+    assertThat(blockDeletingService.chooseContainerForBlockDeletion(1,
+        new TopNOrderedContainerDeletionChoosingPolicy())).isEmpty();
+  }
+
+  @ContainerTestVersionInfo.ContainerTest
   public void testBlockDeletion(ContainerTestVersionInfo versionInfo)
       throws Exception {
     setLayoutAndSchemaForTest(versionInfo);

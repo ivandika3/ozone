@@ -74,6 +74,7 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolPro
 import org.apache.hadoop.hdds.scm.container.ContainerID;
 import org.apache.hadoop.hdds.scm.container.common.helpers.StorageContainerException;
 import org.apache.hadoop.hdds.scm.pipeline.MockPipeline;
+import org.apache.hadoop.hdds.scm.pipeline.PipelineID;
 import org.apache.hadoop.hdds.security.token.TokenVerifier;
 import org.apache.hadoop.hdds.utils.db.InMemoryTestTable;
 import org.apache.hadoop.hdds.utils.db.TableIterator;
@@ -444,6 +445,46 @@ public class TestHddsDispatcher {
             .getLen(), blockData.getSize());
         assertEquals(1, blockData.getChunksCount());
       }
+    } finally {
+      ContainerMetrics.remove();
+    }
+  }
+
+  @Test
+  public void testCreateContainerWithWriteChunkOnDrEnabledPipeline() throws IOException {
+    String testDirPath = testDir.getPath();
+    try {
+      UUID scmId = UUID.randomUUID();
+      OzoneConfiguration conf = new OzoneConfiguration();
+      conf.set(HDDS_DATANODE_DIR_KEY, testDirPath);
+      conf.set(OzoneConfigKeys.OZONE_METADATA_DIRS, testDirPath);
+      DatanodeDetails dd = randomDatanodeDetails();
+      HddsDispatcher hddsDispatcher = createDispatcher(dd, scmId, conf);
+      PipelineID drPipeline = PipelineID.randomId();
+      hddsDispatcher.setPipelineDrEnabled(drPipeline::equals);
+
+      ContainerCommandRequestProto drWriteChunk = ContainerCommandRequestProto
+          .newBuilder(getWriteChunkRequest(dd.getUuidString(), 1L, 1L))
+          .setPipelineID(drPipeline.getId().toString())
+          .build();
+      assertEquals(ContainerProtos.Result.SUCCESS, hddsDispatcher.dispatch(drWriteChunk, null).getResult());
+      assertTrue(hddsDispatcher.getContainer(1L).getContainerData().isDrEnabled());
+
+      ContainerCommandRequestProto normalWriteChunk = ContainerCommandRequestProto
+          .newBuilder(getWriteChunkRequest(dd.getUuidString(), 2L, 1L))
+          .setPipelineID(PipelineID.randomId().getId().toString())
+          .build();
+      assertEquals(ContainerProtos.Result.SUCCESS, hddsDispatcher.dispatch(normalWriteChunk, null).getResult());
+      assertFalse(hddsDispatcher.getContainer(2L).getContainerData().isDrEnabled());
+
+      // A request without a valid pipeline ID never creates a DR enabled container.
+      ContainerCommandRequestProto invalidPipelineWriteChunk = ContainerCommandRequestProto
+          .newBuilder(getWriteChunkRequest(dd.getUuidString(), 3L, 1L))
+          .setPipelineID("invalid")
+          .build();
+      assertEquals(ContainerProtos.Result.SUCCESS,
+          hddsDispatcher.dispatch(invalidPipelineWriteChunk, null).getResult());
+      assertFalse(hddsDispatcher.getContainer(3L).getContainerData().isDrEnabled());
     } finally {
       ContainerMetrics.remove();
     }

@@ -22,6 +22,7 @@ import org.apache.hadoop.hdds.conf.ConfigurationSource;
 import org.apache.hadoop.hdds.utils.db.DBColumnFamilyDefinition;
 import org.apache.hadoop.hdds.utils.db.DBDefinition;
 import org.apache.hadoop.ozone.container.common.helpers.BlockData;
+import org.apache.hadoop.ozone.container.dr.DRBlockDeltaRecord;
 
 /**
  * This class serves as an intermediate format for all possible database
@@ -75,4 +76,11 @@ public abstract class AbstractDatanodeDBDefinition implements DBDefinition {
 
   public abstract DBColumnFamilyDefinition<String, BlockData>
       getLastChunkInfoColumnFamily();
+
+  /**
+   * @return the column family of the source-side DR block deltas, or null if this schema does not support DR.
+   */
+  public DBColumnFamilyDefinition<String, DRBlockDeltaRecord> getDRBlockDeltaColumnFamily() {
+    return null;
+  }
 }

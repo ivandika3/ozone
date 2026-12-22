@@ -37,6 +37,7 @@ import org.apache.hadoop.ozone.container.common.helpers.BlockData;
 import org.apache.hadoop.ozone.container.common.helpers.ChunkInfoList;
 import org.apache.hadoop.ozone.container.common.interfaces.BlockIterator;
 import org.apache.hadoop.ozone.container.common.statemachine.DatanodeConfiguration;
+import org.apache.hadoop.ozone.container.dr.DRBlockDeltaRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -57,6 +58,10 @@ public class AbstractDatanodeStore extends AbstractRDBStore<AbstractDatanodeDBDe
   private Table<String, Long> finalizeBlocksTable;
 
   private Table<String, Long> finalizeBlocksTableWithIterator;
+
+  private Table<String, DRBlockDeltaRecord> drBlockDeltaTable;
+
+  private Table<String, DRBlockDeltaRecord> drBlockDeltaTableWithIterator;
 
   protected static final Logger LOG =
       LoggerFactory.getLogger(AbstractDatanodeStore.class);
@@ -126,6 +131,12 @@ public class AbstractDatanodeStore extends AbstractRDBStore<AbstractDatanodeDBDe
           dbDefinition.getLastChunkInfoColumnFamily().getTable(dbStore));
       checkTableStatus(lastChunkInfoTable, lastChunkInfoTable.getName());
     }
+
+    if (dbDefinition.getDRBlockDeltaColumnFamily() != null) {
+      drBlockDeltaTableWithIterator = dbDefinition.getDRBlockDeltaColumnFamily().getTable(dbStore);
+      drBlockDeltaTable = new DatanodeTable<>(drBlockDeltaTableWithIterator);
+      checkTableStatus(drBlockDeltaTable, drBlockDeltaTable.getName());
+    }
     return dbStore;
   }
 
@@ -155,10 +166,27 @@ public class AbstractDatanodeStore extends AbstractRDBStore<AbstractDatanodeDBDe
   }
 
   @Override
+  public Table<String, DRBlockDeltaRecord> getDRBlockDeltaTable() {
+    return drBlockDeltaTable;
+  }
+
+  @Override
   public BlockIterator<BlockData> getBlockIterator(long containerID)
       throws IOException {
     return new KeyValueBlockIterator(this, containerID,
         blockDataTableWithIterator.iterator());
+  }
+
+  @Override
+  public BlockIterator<DRBlockDeltaRecord> getBlockDeltaIterator(long containerID) throws IOException {
+    return new KeyValueBlockDeltaIterator(containerID,
+        drBlockDeltaTableWithIterator == null ? null : drBlockDeltaTableWithIterator.iterator());
+  }
+
+  @Override
+  public BlockIterator<DRBlockDeltaRecord> getAllBlockDeltaIterator() throws IOException {
+    return new KeyValueBlockDeltaIterator(
+        drBlockDeltaTableWithIterator == null ? null : drBlockDeltaTableWithIterator.iterator());
   }
 
   @Override
@@ -181,6 +209,10 @@ public class AbstractDatanodeStore extends AbstractRDBStore<AbstractDatanodeDBDe
 
   protected Table<String, Long> getFinalizeBlocksTableWithIterator() {
     return this.finalizeBlocksTableWithIterator;
+  }
+
+  protected Table<String, DRBlockDeltaRecord> getDRBlockDeltaTableWithIterator() {
+    return this.drBlockDeltaTableWithIterator;
   }
 
   static void checkTableStatus(Table<?, ?> table, String name) throws RocksDatabaseException {
@@ -378,6 +410,86 @@ public class AbstractDatanodeStore extends AbstractRDBStore<AbstractDatanodeDBDe
     @Override
     public void close() throws IOException {
       blockLocalIdIterator.close();
+    }
+  }
+
+  /**
+   * Iterator for source-side DR block delta records.
+   * <p>
+   * Schema-specific stores can pass a prefix-seek iterator, as schema three
+   * does with the container ID prefix. The iterator still filters by container
+   * ID from the stored value so callers do not depend on the exact physical key
+   * layout used by a schema. A null underlying iterator means that the schema
+   * does not support DR, and the iterator is empty.
+   */
+  @InterfaceAudience.Public
+  public static class KeyValueBlockDeltaIterator implements BlockIterator<DRBlockDeltaRecord>, Closeable {
+
+    private final Table.KeyValueIterator<String, DRBlockDeltaRecord> blockDeltaIterator;
+    private final long containerID;
+    private DRBlockDeltaRecord nextBlockDelta;
+
+    KeyValueBlockDeltaIterator(long containerID, Table.KeyValueIterator<String, DRBlockDeltaRecord> iterator) {
+      this.containerID = containerID;
+      this.blockDeltaIterator = iterator;
+    }
+
+    KeyValueBlockDeltaIterator(Table.KeyValueIterator<String, DRBlockDeltaRecord> iterator) {
+      this(-1L, iterator);
+    }
+
+    @Override
+    public DRBlockDeltaRecord nextBlock() throws IOException, NoSuchElementException {
+      if (nextBlockDelta != null) {
+        DRBlockDeltaRecord currentBlockDelta = nextBlockDelta;
+        nextBlockDelta = null;
+        return currentBlockDelta;
+      }
+      if (hasNext()) {
+        return nextBlock();
+      }
+      throw new NoSuchElementException("Block delta iterator reached end for ContainerID " + containerID);
+    }
+
+    @Override
+    public boolean hasNext() throws IOException {
+      if (nextBlockDelta != null) {
+        return true;
+      }
+      if (blockDeltaIterator == null) {
+        return false;
+      }
+      while (blockDeltaIterator.hasNext()) {
+        DRBlockDeltaRecord record = blockDeltaIterator.next().getValue();
+        if (containerID < 0 || record.getContainerID() == containerID) {
+          nextBlockDelta = record;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    @Override
+    public void seekToFirst() {
+      nextBlockDelta = null;
+      if (blockDeltaIterator != null) {
+        blockDeltaIterator.seekToFirst();
+      }
+    }
+
+    @Override
+    public void seekToLast() {
+      nextBlockDelta = null;
+      if (blockDeltaIterator != null) {
+        blockDeltaIterator.seekToLast();
+      }
+    }
+
+    @Override
+    public void close() throws IOException {
+      if (blockDeltaIterator != null) {
+        blockDeltaIterator.close();
+      }
     }
   }
 }

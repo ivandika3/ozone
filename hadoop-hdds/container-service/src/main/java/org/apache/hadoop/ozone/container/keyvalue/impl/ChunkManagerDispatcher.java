@@ -99,6 +99,12 @@ public class ChunkManagerDispatcher implements ChunkManager {
   }
 
   @Override
+  public void abortWriteChunks(KeyValueContainer kvContainer,
+      BlockData blockData) throws IOException {
+    selectHandler(kvContainer).abortWriteChunks(kvContainer, blockData);
+  }
+
+  @Override
   public void finalizeWriteChunk(KeyValueContainer kvContainer,
       BlockID blockId) throws IOException {
     selectHandler(kvContainer).finalizeWriteChunk(kvContainer, blockId);

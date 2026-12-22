@@ -136,7 +136,7 @@ public class CreatePipelineCommandHandler implements CommandHandler {
         final List<DatanodeDetails> peers = command.getNodeList();
         final List<Integer> priorityList = command.getPriorityList();
         final RaftGroup group = RatisHelper.newRaftGroup(pipelineID.getGroupId(), peers, priorityList);
-        server.addGroup(pipelineID, type, peers, priorityList);
+        server.addGroup(pipelineID, type, peers, priorityList, command.isDrEnabled());
         // For RATIS  , fan-out to addGroup for the other datanodes (faster)
         // For CHAINED, fan-out not working since it needs ReplicationType from CreatePipelineCommand
         if (type == ReplicationType.RATIS) {
@@ -146,6 +146,8 @@ public class CreatePipelineCommandHandler implements CommandHandler {
               .forEach(peer -> sendAddGroup(peer, group, container.getTlsClientConfig()));
         }
         LOG.info("Created {}/{} {}: {}", type, command.getFactor(), pipelineID, group);
+      } else {
+        server.registerPipelineDrEnabled(pipelineID, command.isDrEnabled());
       }
     } catch (IOException e) {
       // Ignore AlreadyExistsException since server.addGroup may be called from another peer
