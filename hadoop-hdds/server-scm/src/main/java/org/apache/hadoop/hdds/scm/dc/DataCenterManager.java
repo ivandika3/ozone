@@ -18,17 +18,22 @@
 package org.apache.hadoop.hdds.scm.dc;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Collectors;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterManagerConfigurationProto;
+import org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.ha.StatefulService;
 import org.apache.hadoop.hdds.scm.ha.StatefulServiceDefinition;
+import org.apache.hadoop.hdds.scm.net.NetworkTopology;
+import org.apache.hadoop.hdds.scm.net.Node;
 import org.apache.hadoop.hdds.scm.server.StorageContainerManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -142,18 +147,48 @@ public class DataCenterManager extends StatefulService<DataCenterManagerConfigur
     return configRef.get().getShadow();
   }
 
-  public void setShadow(List<String> shadow) throws IOException, TimeoutException {
+  /**
+   * Sets the shadow data centers and closes the pipelines which have a
+   * datanode in any of them.
+   *
+   * @return the number of closed pipelines
+   */
+  public int setShadow(List<String> shadow) throws IOException, TimeoutException {
     checkRunning();
     LOG.debug("Setting Shadow from " + configRef.get().getShadow() + " to " + shadow + ".");
     lock.lock();
     try {
+      List<String> shadowDataCenters = shadow == null ? Collections.emptyList() : shadow;
+      List<Node> dataCenters = getDataCenters(shadowDataCenters);
       DataCenterManagerConfiguration conf = configRef.get();
-      conf.setShadow(shadow);
+      conf.setShadow(shadowDataCenters);
       configRef.set(conf);
       saveConfiguration(conf.toProtobufBuilder().build());
+      int closedPipelines = scm.getPipelineManager().closePipelines(
+          pipeline -> pipeline.getNodes().stream().anyMatch(datanode -> dataCenters.stream()
+              .anyMatch(dataCenter -> PlacementPolicyDataCenterAwareUtils.isNodeInDataCenter(datanode, dataCenter))));
+      LOG.info("Set shadow data centers to {} and closed {} pipelines.", shadowDataCenters, closedPipelines);
+      return closedPipelines;
     } finally {
       lock.unlock();
     }
+  }
+
+  private List<Node> getDataCenters(List<String> shadowDataCenters) throws SCMException {
+    if (shadowDataCenters.isEmpty()) {
+      return Collections.emptyList();
+    }
+    NetworkTopology topology = scm.getScmNodeManager().getClusterNetworkTopologyMap();
+    PlacementPolicyDataCenterAwareUtils.checkDataCenter(topology, SERVICE_NAME);
+    Map<String, Node> dataCenters = topology.getNodes(PlacementPolicyDataCenterAwareUtils.getDataCenterLevel(topology))
+        .stream().collect(Collectors.toMap(Node::getNetworkName, node -> node));
+    for (String shadowDataCenter : shadowDataCenters) {
+      if (!dataCenters.containsKey(shadowDataCenter)) {
+        throw new SCMException("Unknown data center " + shadowDataCenter,
+            SCMException.ResultCodes.FAILED_TO_FIND_SUITABLE_NODE);
+      }
+    }
+    return shadowDataCenters.stream().map(dataCenters::get).collect(Collectors.toList());
   }
 
   void checkRunning() throws SCMException {

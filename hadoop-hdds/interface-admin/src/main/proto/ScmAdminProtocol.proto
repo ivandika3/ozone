@@ -997,6 +997,7 @@ message DataCenterSetShadowRequestProto {
 }
 
 message DataCenterSetShadowResponseProto {
+  optional uint32 closedPipelineCount = 1;
 }
 
 message DataCenterCommandRequestProto {

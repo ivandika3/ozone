@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
@@ -245,6 +246,18 @@ public class MockPipelineManager implements PipelineManager {
       throws IOException {
     stateManager.updatePipelineState(pipelineId.getProtobuf(),
         HddsProtos.PipelineState.PIPELINE_CLOSED);
+  }
+
+  @Override
+  public int closePipelines(Predicate<Pipeline> predicate) throws IOException {
+    int closedPipelines = 0;
+    for (Pipeline pipeline : getPipelines()) {
+      if (!pipeline.isClosed() && predicate.test(pipeline)) {
+        closePipeline(pipeline.getId());
+        closedPipelines++;
+      }
+    }
+    return closedPipelines;
   }
 
   @Override

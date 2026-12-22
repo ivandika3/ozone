@@ -35,6 +35,7 @@ import java.util.NavigableSet;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.management.ObjectName;
 import org.apache.hadoop.hdds.HddsConfigKeys;
@@ -509,6 +510,38 @@ public class PipelineManagerImpl implements PipelineManager {
 
     metrics.removePipelineMetrics(pipelineID);
 
+  }
+
+  @Override
+  public int closePipelines(Predicate<Pipeline> predicate) throws IOException {
+    List<PipelineID> pipelineIds = getPipelines().stream()
+        .filter(pipeline -> !pipeline.isClosed())
+        .filter(predicate)
+        .map(Pipeline::getId)
+        .collect(Collectors.toList());
+    IOException failure = null;
+    int closedPipelines = 0;
+    for (PipelineID pipelineId : pipelineIds) {
+      try {
+        if (!getPipeline(pipelineId).isClosed()) {
+          closePipeline(pipelineId);
+          closedPipelines++;
+        }
+      } catch (PipelineNotFoundException e) {
+        LOG.debug("Pipeline {} was removed before it could be closed", pipelineId);
+      } catch (IOException e) {
+        IOException pipelineFailure = new IOException("Failed to close pipeline " + pipelineId, e);
+        if (failure == null) {
+          failure = pipelineFailure;
+        } else {
+          failure.addSuppressed(pipelineFailure);
+        }
+      }
+    }
+    if (failure != null) {
+      throw failure;
+    }
+    return closedPipelines;
   }
 
   /**

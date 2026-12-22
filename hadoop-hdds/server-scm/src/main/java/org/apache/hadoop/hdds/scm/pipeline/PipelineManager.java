@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.NavigableSet;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.protocol.DatanodeDetails;
 import org.apache.hadoop.hdds.scm.container.ContainerID;
@@ -130,6 +131,15 @@ public interface PipelineManager extends Closeable, PipelineManagerMXBean {
   void openPipeline(PipelineID pipelineId) throws IOException;
 
   void closePipeline(PipelineID pipelineID) throws IOException;
+
+  /**
+   * Closes all non-closed pipelines matching the supplied predicate.
+   *
+   * @param predicate identifies pipelines to close
+   * @return the number of closed pipelines
+   * @throws IOException if one or more pipelines cannot be closed
+   */
+  int closePipelines(Predicate<Pipeline> predicate) throws IOException;
 
   void deletePipeline(PipelineID pipelineID) throws IOException;
 

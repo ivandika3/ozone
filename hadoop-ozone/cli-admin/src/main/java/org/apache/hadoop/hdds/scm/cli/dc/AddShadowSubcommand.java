@@ -57,12 +57,13 @@ public class AddShadowSubcommand extends ScmSubcommand {
     List<String> list = new ArrayList<>(originalList);
 
     if (list.contains(dcName)) {
-      System.out.println(dcName + " already exists in the shadow.");
-      return;
+      System.out.println(dcName + " already exists in the shadow. Reconciling pipelines.");
     } else {
       list.add(dcName);
       System.out.println("Adding " + dcName + " to shadow.");
     }
-    scmClient.handleDataCenterCommand(DataCenterCommandUtils.genSetShadowCommand(list));
+    int closedPipelineCount = scmClient.handleDataCenterCommand(DataCenterCommandUtils.genSetShadowCommand(list))
+        .getSetShadowResponse().getClosedPipelineCount();
+    System.out.println("Closed " + closedPipelineCount + " pipelines.");
   }
 }

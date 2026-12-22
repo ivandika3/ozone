@@ -1955,8 +1955,9 @@ public class SCMClientProtocolServer implements
         responseBuilder.setGetShadowResponse(genGetShadowResponseProto(dataCenterManager.getShadow()));
         break;
       case SET_SHADOW:
-        dataCenterManager.setShadow(getShadow(requestProto.getSetShadowRequest()));
-        responseBuilder.setSetShadowResponse(DataCenterSetShadowResponseProto.newBuilder());
+        int closedPipelineCount = dataCenterManager.setShadow(getShadow(requestProto.getSetShadowRequest()));
+        responseBuilder.setSetShadowResponse(
+            DataCenterSetShadowResponseProto.newBuilder().setClosedPipelineCount(closedPipelineCount));
         break;
       default:
         throw new IllegalStateException("Unexpected DataCenter command type " + requestProto.getType());
