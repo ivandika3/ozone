@@ -953,12 +953,57 @@
     </description>
   </property>
   <property>
+    <name>ozone.scm.container.placement.choose.node.max.retry</name>
+    <value>3</value>
+    <tag>OZONE, SCM, MANAGEMENT</tag>
+    <description>
+      The number of attempts SCMContainerPlacementRackAware (and its data center
+      aware subclass) makes in each candidate location before moving on to the
+      next one when choosing a datanode for a container replica.
+    </description>
+  </property>
+  <property>
+    <name>ozone.scm.pipeline.placement.ec.impl</name>
+    <value/>
+    <tag>OZONE, SCM, PIPELINE</tag>
+    <description>
+      The full name of class which implements
+      org.apache.hadoop.hdds.scm.PlacementPolicy, used for EC pipeline placement only,
+      e.g. org.apache.hadoop.hdds.scm.pipeline.PipelinePlacementDataCenterAwareRackScatter
+      for multi data center clusters. If not set, the EC container placement policy
+      (ozone.scm.container.placement.ec.impl) is used.
+    </description>
+  </property>
+  <property>
     <name>ozone.scm.container.placement.rack.scatter.capacity.aware.enabled</name>
     <value>false</value>
     <tag>OZONE, SCM, MANAGEMENT</tag>
     <description>
       Enables capacity-aware datanode selection within a rack when SCMContainerPlacementRackScatter is used.
       When enabled, SCM chooses the less utilized of two randomly selected datanodes.
+    </description>
+  </property>
+  <property>
+    <name>ozone.scm.container.placement.dcflow.source.dc</name>
+    <value/>
+    <tag>OZONE, SCM, MANAGEMENT</tag>
+    <description>
+      The data center whose containers are migrated away when
+      org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementDcFlow is used as
+      ozone.scm.container.placement.impl. New replicas of containers involving this data center are placed in
+      ozone.scm.container.placement.dcflow.target.dc, and the Container Balancer moves CLOSED containers from
+      this data center to the target data center. Required by SCMContainerPlacementDcFlow and
+      DcFlowPipelineChoosePolicy.
+    </description>
+  </property>
+  <property>
+    <name>ozone.scm.container.placement.dcflow.target.dc</name>
+    <value/>
+    <tag>OZONE, SCM, MANAGEMENT</tag>
+    <description>
+      The data center that receives the containers migrated from ozone.scm.container.placement.dcflow.source.dc
+      when org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementDcFlow is used as
+      ozone.scm.container.placement.impl. Required by SCMContainerPlacementDcFlow and DcFlowPipelineChoosePolicy.
     </description>
   </property>
   <property>
@@ -5204,6 +5249,17 @@
       quota recalculation trigger when upgrade to the layout version QUOTA.
       while upgrade, re-calculation of quota used will block write operation
       to existing buckets till this operation is completed.
+    </description>
+  </property>
+  <property>
+    <name>ozone.om.dr.default.enabled</name>
+    <value>false</value>
+    <tag>OZONE, OM</tag>
+    <description>
+      DR allocation preference for buckets without an explicit DR override.
+      Explicit bucket overrides take precedence. Reconfigure every OM HA
+      member consistently and persist this setting in their configuration
+      files. SCM must also enable DR; existing blocks are not migrated.
     </description>
   </property>
   <property>

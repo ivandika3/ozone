@@ -36,6 +36,11 @@ import java.util.stream.Collectors;
 
 /** Utility methods for Java Collections. */
 public interface CollectionUtils {
+  /** @return the given list, or an empty list if it is null. */
+  static <T> List<T> safeList(List<T> list) {
+    return list == null ? Collections.emptyList() : list;
+  }
+
   static <KEY, VALUE> Map<KEY, VALUE> newUnmodifiableMap(
       List<VALUE> values, Function<VALUE, KEY> getKey,
       Map<KEY, VALUE> existing) {

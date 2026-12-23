@@ -186,6 +186,7 @@ import org.apache.hadoop.ozone.om.protocolPB.OmTransport;
 import org.apache.hadoop.ozone.om.protocolPB.OmTransportFactory;
 import org.apache.hadoop.ozone.om.protocolPB.OzoneManagerClientProtocol;
 import org.apache.hadoop.ozone.om.protocolPB.OzoneManagerProtocolClientSideTranslatorPB;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DROption;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMRoleInfo;
 import org.apache.hadoop.ozone.security.GDPRSymmetricKey;
 import org.apache.hadoop.ozone.security.OzoneTokenIdentifier;
@@ -712,6 +713,18 @@ public class RpcClient implements ClientProtocol {
         .setQuotaInNamespace(bucketArgs.getQuotaInNamespace())
         .setBucketLayout(bucketLayout)
         .setOwner(owner);
+    if (bucketArgs.getDrOption() != null) {
+      switch (bucketArgs.getDrOption()) {
+      case DR_ENABLED:
+        builder.setDrEnabled(true);
+        break;
+      case DR_DISABLED:
+        builder.setDrEnabled(false);
+        break;
+      default:
+        break;
+      }
+    }
 
     if (bucketArgs.getAcls() != null) {
       builder.acls().addAll(bucketArgs.getAcls());
@@ -1338,6 +1351,18 @@ public class RpcClient implements ClientProtocol {
   }
 
   @Override
+  public void setBucketDR(String volumeName, String bucketName, DROption option) throws IOException {
+    verifyVolumeName(volumeName);
+    verifyBucketName(bucketName);
+    Objects.requireNonNull(option, "option == null");
+    ozoneManagerClient.setBucketProperty(OmBucketArgs.newBuilder()
+        .setVolumeName(volumeName)
+        .setBucketName(bucketName)
+        .setDrOption(option)
+        .build());
+  }
+
+  @Override
   public void setReplicationConfig(
       String volumeName, String bucketName, ReplicationConfig replicationConfig)
       throws IOException {
@@ -1415,6 +1440,7 @@ public class RpcClient implements ClientProtocol {
         .setBucketLayout(bucketInfo.getBucketLayout())
         .setOwner(bucketInfo.getOwner())
         .setDefaultReplicationConfig(bucketInfo.getDefaultReplicationConfig())
+        .setDrEnabled(bucketInfo.getDrEnabled())
         .build();
   }
 
@@ -1449,6 +1475,7 @@ public class RpcClient implements ClientProtocol {
                 .setOwner(bucket.getOwner())
                 .setDefaultReplicationConfig(
                     bucket.getDefaultReplicationConfig())
+                .setDrEnabled(bucket.getDrEnabled())
                 .build())
         .collect(Collectors.toList());
   }
@@ -1831,6 +1858,8 @@ public class RpcClient implements ClientProtocol {
 
       Pipeline pipelineBefore = locationInfo.getPipeline();
       List<DatanodeDetails> datanodes = pipelineBefore.getNodes();
+      // Also read the hidden DR replicas, if any.
+      datanodes.addAll(pipelineBefore.getDRNodes());
 
       for (DatanodeDetails dn : datanodes) {
         Pipeline pipeline = pipelineBefore.copyForReadFromNode(dn);

@@ -75,6 +75,7 @@ import org.apache.hadoop.ozone.container.common.interfaces.ContainerPacker;
 import org.apache.hadoop.ozone.container.common.interfaces.DBHandle;
 import org.apache.hadoop.ozone.container.common.interfaces.VolumeChoosingPolicy;
 import org.apache.hadoop.ozone.container.common.statemachine.DatanodeConfiguration;
+import org.apache.hadoop.ozone.container.common.utils.ContainerLogger;
 import org.apache.hadoop.ozone.container.common.utils.StorageVolumeUtil;
 import org.apache.hadoop.ozone.container.common.volume.HddsVolume;
 import org.apache.hadoop.ozone.container.common.volume.VolumeSet;
@@ -455,6 +456,46 @@ public class KeyValueContainer implements Container<KeyValueContainerData> {
   }
 
   /**
+   * Promote a DR target replica to a normal closed replica.
+   *
+   * @param assignmentEpoch the DR assignment epoch which created the replica
+   * @param finalBcsId the final BCSID of the source container
+   */
+  public void promoteDrReplica(long assignmentEpoch, long finalBcsId)
+      throws StorageContainerException {
+    flushAndSyncDB();
+
+    writeLock();
+    try {
+      if (!containerData.isDrReplica()) {
+        // Either it is a duplicate command or container is actually non-DR
+        LOG.warn("Ignore promote DR replica for assignment epoch {} on non-DR container {}", assignmentEpoch,
+            containerData.getContainerID());
+        return;
+      }
+      if (containerData.getDrAssignmentEpoch() != assignmentEpoch) {
+        throw new StorageContainerException("DR assignment epoch mismatch for container "
+            + containerData.getContainerID() + ": expected " + containerData.getDrAssignmentEpoch()
+            + ", got " + assignmentEpoch, INVALID_CONTAINER_STATE);
+      }
+      if (containerData.getBlockCommitSequenceId() != finalBcsId) {
+        throw new StorageContainerException("DR target container " + containerData.getContainerID()
+            + " has bcsId " + containerData.getBlockCommitSequenceId() + ", expected " + finalBcsId,
+            INVALID_CONTAINER_STATE);
+      }
+      flushAndSyncDB();
+      updateContainerData(() -> {
+        containerData.closeContainer();
+        containerData.setDrReplica(false);
+      });
+      ContainerLogger.logDrPromoted(containerData, assignmentEpoch, finalBcsId);
+      clearPendingPutBlockCache();
+    } finally {
+      writeUnlock();
+    }
+  }
+
+  /**
    * Sync RocksDB WAL on closing of a single container.
    *
    * @param closer
@@ -499,6 +540,8 @@ public class KeyValueContainer implements Container<KeyValueContainerData> {
     Preconditions.checkState(hasWriteLock());
     final State oldState = containerData.getState();
     final boolean committedSpace = containerData.isCommittedSpace();
+    final boolean oldDrReplica = containerData.isDrReplica();
+    final long oldDrAssignmentEpoch = containerData.getDrAssignmentEpoch();
     try {
       update.run();
       // update the new container data to .container File
@@ -514,6 +557,8 @@ public class KeyValueContainer implements Container<KeyValueContainerData> {
           containerData.commitSpace();
         }
       }
+      containerData.setDrReplica(oldDrReplica);
+      containerData.setDrAssignmentEpoch(oldDrAssignmentEpoch);
       throw ex;
     }
   }

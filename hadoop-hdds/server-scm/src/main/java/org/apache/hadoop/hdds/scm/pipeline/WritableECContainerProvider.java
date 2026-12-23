@@ -18,6 +18,11 @@
 package org.apache.hadoop.hdds.scm.pipeline;
 
 import static org.apache.hadoop.hdds.conf.ConfigTag.SCM;
+import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.MIN_DC_TOPOLOGY_LEVEL;
+import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.getDataCenterLevel;
+import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.isNodeInDataCenter;
+import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.matchLocality;
+import static org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils.resolveDataCenterFromNetworkLocation;
 import static org.apache.hadoop.hdds.scm.node.NodeStatus.inServiceHealthy;
 
 import java.io.IOException;
@@ -25,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.NavigableSet;
+import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ECReplicationConfig;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.conf.Config;
@@ -41,6 +47,8 @@ import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerManager;
 import org.apache.hadoop.hdds.scm.container.ContainerNotFoundException;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
+import org.apache.hadoop.hdds.scm.net.NetworkTopology;
+import org.apache.hadoop.hdds.scm.net.Node;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,6 +68,7 @@ public class WritableECContainerProvider
   private final ContainerManager containerManager;
   private final long containerSize;
   private final WritableECContainerProviderConfig providerConfig;
+  private final NetworkTopology networkTopology;
 
   public WritableECContainerProvider(WritableECContainerProviderConfig config,
       long containerSize,
@@ -73,6 +82,7 @@ public class WritableECContainerProvider
     this.containerManager = containerManager;
     this.pipelineChoosePolicy = pipelineChoosePolicy;
     this.containerSize = containerSize;
+    this.networkTopology = nodeManager.getClusterNetworkTopologyMap();
   }
 
   /**
@@ -93,14 +103,22 @@ public class WritableECContainerProvider
   public ContainerInfo getContainer(final long size,
       ECReplicationConfig repConfig, String owner, ExcludeList excludeList)
       throws IOException {
+    return getContainer(size, repConfig, owner, excludeList, null);
+  }
+
+  @Override
+  public ContainerInfo getContainer(final long size,
+      ECReplicationConfig repConfig, String owner, ExcludeList excludeList,
+      CallerContext callerContext)
+      throws IOException {
     int maximumPipelines = getMaximumPipelines(repConfig);
     int openPipelineCount;
+    final Node requiredDataCenter = isDataCenterAware() ? getRequestDataCenter(callerContext) : null;
     synchronized (this) {
-      openPipelineCount = pipelineManager.getPipelineCount(repConfig,
-          Pipeline.PipelineState.OPEN);
+      openPipelineCount = getOpenPipelineCount(repConfig, requiredDataCenter, maximumPipelines);
       if (openPipelineCount < maximumPipelines) {
         try {
-          return allocateContainer(repConfig, size, owner, excludeList);
+          return allocateContainer(repConfig, size, owner, excludeList, requiredDataCenter);
         } catch (IOException e) {
           LOG.warn("Unable to allocate a container with {} existing ones; "
               + "requested size={}, replication={}, owner={}, {}",
@@ -118,13 +136,19 @@ public class WritableECContainerProvider
     final int pipelineCount = existingPipelines.size();
     LOG.debug("Checking existing pipelines: {}", existingPipelines);
 
+    String networkLocation = null;
+    if (callerContext != null && callerContext.hasIpAddress()) {
+      networkLocation = nodeManager.nodeResolve(callerContext.getIpAddress());
+    }
+
     PipelineRequestInformation pri =
         PipelineRequestInformation.Builder.getBuilder()
             .setSize(size)
+            .setNetworkLocation(networkLocation)
             .build();
     while (!existingPipelines.isEmpty()) {
       int pipelineIndex =
-          pipelineChoosePolicy.choosePipelineIndex(existingPipelines, pri);
+          pipelineChoosePolicy.choosePipelineIndex(existingPipelines, pri, networkTopology);
       if (pipelineIndex < 0) {
         LOG.warn("Unable to select a pipeline from {} in the list",
             existingPipelines.size());
@@ -138,7 +162,9 @@ public class WritableECContainerProvider
               || !containerHasSpace(containerInfo, size)) {
             existingPipelines.remove(pipelineIndex);
             pipelineManager.closePipeline(pipeline.getId());
-            openPipelineCount--;
+            if (countsTowardLimit(pipeline, requiredDataCenter)) {
+              openPipelineCount--;
+            }
           } else {
             if (pipelineIsExcluded(pipeline, containerInfo, excludeList)) {
               existingPipelines.remove(pipelineIndex);
@@ -152,7 +178,9 @@ public class WritableECContainerProvider
               + "container", e);
           existingPipelines.remove(pipelineIndex);
           pipelineManager.closePipeline(pipeline.getId());
-          openPipelineCount--;
+          if (countsTowardLimit(pipeline, requiredDataCenter)) {
+            openPipelineCount--;
+          }
         }
       }
     }
@@ -169,7 +197,7 @@ public class WritableECContainerProvider
       }
       if (openPipelineCount < maximumPipelines) {
         synchronized (this) {
-          return allocateContainer(repConfig, size, owner, excludeList);
+          return allocateContainer(repConfig, size, owner, excludeList, requiredDataCenter);
         }
       }
       throw new IOException("Pipeline limit (" + maximumPipelines
@@ -192,8 +220,82 @@ public class WritableECContainerProvider
     return Math.max(volumeBasedCount, providerConfig.getMinimumPipelines());
   }
 
+  /**
+   * @return whether EC pipelines are placed by a data center aware policy,
+   *         in which case the pipeline limit is applied per data center.
+   */
+  private boolean isDataCenterAware() {
+    return pipelineManager instanceof PipelineManagerImpl
+        && ((PipelineManagerImpl) pipelineManager).getPipelineFactory().getEcPlacementPolicy()
+        instanceof PipelinePlacementDataCenterAwareRackScatter;
+  }
+
+  private int getOpenPipelineCount(ECReplicationConfig repConfig, Node requiredDataCenter, int maximumPipelines) {
+    if (requiredDataCenter == null) {
+      return pipelineManager.getPipelineCount(repConfig, Pipeline.PipelineState.OPEN);
+    }
+    // The EC pipeline limit is global. To prevent all pipelines from being
+    // created in a single data center, which would prevent pipelines from
+    // being created in another data center, the pipelines are counted per
+    // data center.
+    final List<Pipeline> pipelines = pipelineManager.getPipelines(repConfig, Pipeline.PipelineState.OPEN);
+    final int dataCenterCount = networkTopology.getNodes(getDataCenterLevel(networkTopology)).size();
+    if (dataCenterCount * maximumPipelines < pipelines.size()) {
+      // Pipelines spanning multiple data centers do not belong to any of
+      // them. To prevent creating such pipelines without limit, the total
+      // number of pipelines must not exceed dataCenterCount * maximumPipelines.
+      return pipelines.size();
+    }
+    int count = 0;
+    for (Pipeline pipeline : pipelines) {
+      if (matchLocality(requiredDataCenter, pipeline)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private static boolean countsTowardLimit(Pipeline pipeline, Node requiredDataCenter) {
+    return requiredDataCenter == null || matchLocality(requiredDataCenter, pipeline);
+  }
+
+  private Node getRequestDataCenter(CallerContext callerContext) {
+    if (networkTopology == null || networkTopology.getMaxLevel() < MIN_DC_TOPOLOGY_LEVEL) {
+      return null;
+    }
+    if (callerContext == null || !callerContext.hasIpAddress()) {
+      return null;
+    }
+    String networkLocation = nodeManager.nodeResolve(callerContext.getIpAddress());
+    return resolveDataCenterFromNetworkLocation(networkLocation, networkTopology,
+        getDataCenterLevel(networkTopology));
+  }
+
+  /**
+   * The favoredNodes of createPipeline decide in which data center the
+   * pipeline is preferably created, so return a healthy datanode in the
+   * requested data center as the favored node.
+   */
+  private List<DatanodeDetails> getDatanodeInRequiredDC(Node requestDataCenter) {
+    if (requestDataCenter == null) {
+      return Collections.emptyList();
+    }
+    List<DatanodeDetails> healthyNodes = nodeManager.getNodes(inServiceHealthy());
+    if (healthyNodes == null || healthyNodes.isEmpty()) {
+      return Collections.emptyList();
+    }
+    for (DatanodeDetails dn : healthyNodes) {
+      if (isNodeInDataCenter(dn, requestDataCenter)) {
+        return Collections.singletonList(dn);
+      }
+    }
+    // Fall back to any healthy node as a soft hint when no node can be
+    // confirmed in the required DC.
+    return Collections.singletonList(healthyNodes.get(0));
+  }
+
   private ContainerInfo allocateContainer(ReplicationConfig repConfig,
-      long size, String owner, ExcludeList excludeList)
+      long size, String owner, ExcludeList excludeList, Node requestDataCenter)
       throws IOException {
 
     List<DatanodeDetails> excludedNodes = Collections.emptyList();
@@ -202,7 +304,7 @@ public class WritableECContainerProvider
     }
 
     Pipeline newPipeline = pipelineManager.createPipeline(repConfig,
-        excludedNodes, Collections.emptyList());
+        excludedNodes, getDatanodeInRequiredDC(requestDataCenter));
     // the returned ContainerInfo should not be null (due to not enough space in the Datanodes specifically) because
     // this is a new pipeline and pipeline creation checks for sufficient space in the Datanodes
     ContainerInfo container =

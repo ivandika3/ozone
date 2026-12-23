@@ -46,6 +46,7 @@ import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hadoop.fs.CommonConfigurationKeysPublic;
 import org.apache.hadoop.hdds.HDDSVersion;
+import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.conf.OzoneConfiguration;
 import org.apache.hadoop.hdds.protocol.DatanodeDetails;
@@ -57,6 +58,8 @@ import org.apache.hadoop.hdds.scm.ScmInfo;
 import org.apache.hadoop.hdds.scm.container.common.helpers.AllocatedBlock;
 import org.apache.hadoop.hdds.scm.container.common.helpers.DeleteBlockResult;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationUtils;
 import org.apache.hadoop.hdds.scm.container.placement.metrics.SCMPerformanceMetrics;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMNodeDetails;
@@ -219,16 +222,20 @@ public class SCMBlockProtocolServer implements
       long size, int num,
       ReplicationConfig replicationConfig,
       String owner, ExcludeList excludeList,
-      String clientMachine
+      String clientMachine, CallerContext callerContext, boolean requestedDrEnabled
   ) throws IOException {
     checkOmOrAdminAccess();
     long startNanos = Time.monotonicNowNanos();
+    // The requested DR preference is downgraded only when DR is disabled in the cluster.
+    final SCMDRReplicationManager drManager = scm.getScmDRReplicationManager();
+    final boolean drEnabled = requestedDrEnabled && drManager != null && drManager.isEnabled();
     Map<String, String> auditMap = Maps.newHashMap();
     auditMap.put("size", String.valueOf(size));
     auditMap.put("num", String.valueOf(num));
     auditMap.put("replication", replicationConfig.toString());
     auditMap.put("owner", owner);
     auditMap.put("client", clientMachine);
+    auditMap.put("drEnabled", String.valueOf(drEnabled));
     List<AllocatedBlock> blocks = new ArrayList<>(num);
 
     if (LOG.isDebugEnabled()) {
@@ -236,9 +243,11 @@ public class SCMBlockProtocolServer implements
           num, size, excludeList);
     }
     try {
+      // DR allocations only support RATIS/THREE; reject instead of silently allocating non-DR blocks.
+      SCMDRReplicationUtils.validateReplicationConfig(replicationConfig, drEnabled);
       for (int i = 0; i < num; i++) {
         AllocatedBlock block = scm.getScmBlockManager()
-            .allocateBlock(size, replicationConfig, owner, excludeList);
+            .allocateBlock(size, replicationConfig, owner, excludeList, callerContext, drEnabled);
         if (block != null) {
           // Sort the datanodes if client machine is specified
           final Node client = getClientNode(clientMachine);

@@ -28,6 +28,7 @@ import org.apache.hadoop.hdds.utils.db.Table;
 import org.apache.hadoop.ozone.container.common.helpers.BlockData;
 import org.apache.hadoop.ozone.container.common.helpers.ChunkInfoList;
 import org.apache.hadoop.ozone.container.common.interfaces.BlockIterator;
+import org.apache.hadoop.ozone.container.dr.DRBlockDeltaRecord;
 import org.apache.hadoop.ozone.container.keyvalue.KeyValueContainerData;
 
 /**
@@ -72,11 +73,35 @@ public interface DatanodeStore extends DBStoreManager {
    */
   Table<String, BlockData> getLastChunkInfoTable();
 
+  /**
+   * A BCSID-ordered source-side index of block commits eligible for DR.
+   *
+   * @return Table, or null if the container schema does not support DR.
+   */
+  Table<String, DRBlockDeltaRecord> getDRBlockDeltaTable();
+
   BlockIterator<BlockData> getBlockIterator(long containerID)
       throws IOException;
 
   BlockIterator<BlockData> getBlockIterator(long containerID,
       KeyPrefixFilter filter) throws IOException;
+
+  /**
+   * @return iterator of the DR block deltas of the given container, ordered by BCSID.
+   */
+  BlockIterator<DRBlockDeltaRecord> getBlockDeltaIterator(long containerID) throws IOException;
+
+  /**
+   * @return iterator of all the DR block deltas in this store.
+   */
+  BlockIterator<DRBlockDeltaRecord> getAllBlockDeltaIterator() throws IOException;
+
+  /**
+   * @return iterator of all the DR block deltas in this store, starting from the given container.
+   */
+  default BlockIterator<DRBlockDeltaRecord> getAllBlockDeltaIterator(long startContainerID) throws IOException {
+    return getAllBlockDeltaIterator();
+  }
 
   BlockIterator<Long> getFinalizeBlockIterator(long containerID,
       KeyPrefixFilter filter) throws IOException;

@@ -25,12 +25,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.apache.hadoop.hdds.client.DefaultReplicationConfig;
 import org.apache.hadoop.hdds.client.ECReplicationConfig;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DROption;
 import org.junit.jupiter.api.Test;
 
 /**
  * Tests for the OmBucketArgs class.
  */
 public class TestOmBucketArgs {
+
+  @Test
+  public void drUpdatePreservesOmittedAndExplicitOptions() {
+    for (DROption option : new DROption[]{null, DROption.DR_ENABLED, DROption.DR_DISABLED, DROption.DR_UNSET}) {
+      OmBucketArgs args = OmBucketArgs.newBuilder().setVolumeName("volume")
+          .setBucketName("bucket").setDrOption(option).build();
+      assertEquals(option != null, args.getProtobuf().hasDrOption());
+      assertEquals(option, OmBucketArgs.getFromProtobuf(args.getProtobuf()).getDrOption());
+      assertEquals(option == null ? null : option.toString(), args.toAuditMap().get("drOption"));
+    }
+  }
 
   @Test
   public void testQuotaIsSetFlagsAreCorrectlySet() {

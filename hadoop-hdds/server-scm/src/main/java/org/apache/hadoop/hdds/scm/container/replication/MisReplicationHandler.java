@@ -104,6 +104,12 @@ public abstract class MisReplicationHandler implements
       List<DatanodeDetails> sources, List<DatanodeDetails> targetDns)
       throws CommandTargetOverloadedException, NotLeaderException;
 
+  /**
+   * Add the datanodes which must not be the targets of the replication of the container.
+   */
+  protected void addReplicationTargetExclusions(ContainerInfo container, List<DatanodeDetails> excludedNodes) {
+  }
+
   @Override
   public int processAndSendCommands(
       Set<ContainerReplica> replicas, List<ContainerReplicaOp> pendingOps,
@@ -152,6 +158,7 @@ public abstract class MisReplicationHandler implements
         = ReplicationManagerUtil.getExcludedAndUsedNodes(container,
             new ArrayList(replicas), replicasToBeReplicated,
             Collections.emptyList(), replicationManager);
+    addReplicationTargetExclusions(container, excludedAndUsedNodes.getExcludedNodes());
 
     int requiredNodes = replicasToBeReplicated.size();
 

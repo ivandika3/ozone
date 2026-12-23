@@ -1285,6 +1285,7 @@ public class BasicRootedOzoneClientAdapterImpl
     for (OmKeyLocationInfo omKeyLocationInfo : blocks) {
       List<String> hostList = new ArrayList<>();
       List<String> nameList = new ArrayList<>();
+      List<String> topologyList = new ArrayList<>();
       omKeyLocationInfo.getPipeline().getNodes()
           .forEach(dn -> {
             hostList.add(dn.getHostName());
@@ -1293,12 +1294,14 @@ public class BasicRootedOzoneClientAdapterImpl
               port = configuredDnPort;
             }
             nameList.add(dn.getHostName() + ":" + port);
+            topologyList.add(dn.getNetworkFullPath());
           });
 
       String[] hosts = hostList.toArray(new String[0]);
       String[] names = nameList.toArray(new String[0]);
+      String[] topologyPaths = topologyList.toArray(new String[0]);
       BlockLocation blockLocation = new BlockLocation(
-          names, hosts, offsetOfBlockInFile,
+          names, hosts, topologyPaths, offsetOfBlockInFile,
           omKeyLocationInfo.getLength());
       offsetOfBlockInFile += omKeyLocationInfo.getLength();
       blockLocations[i++] = blockLocation;

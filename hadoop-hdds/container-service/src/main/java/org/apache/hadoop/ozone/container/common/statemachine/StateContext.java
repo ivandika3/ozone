@@ -63,7 +63,9 @@ import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.CommandStatus.Status;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.CommandStatusReportsProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerAction;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReplicaProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReportsProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.DRContainerReplicationReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.IncrementalContainerReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.NodeReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.PipelineAction;
@@ -121,6 +123,9 @@ public class StateContext {
   private final AtomicReference<Message> pipelineReports;
   // Incremental reports are queued in the map below
   private final Map<HostAndPort, List<Message>> incrementalReportsQueue;
+  // Pending DR progress reports, at most one per container assignment target.
+  private final Map<HostAndPort, LinkedHashMap<DRProgressKey, DRContainerReplicationReportProto>> drProgressReports;
+  private final Object drProgressReportsLock = new Object();
   private final Map<HostAndPort, Queue<ContainerAction>> containerActions;
   private final Map<HostAndPort, PipelineActionMap> pipelineActions;
   private DatanodeStateMachine.DatanodeStates state;
@@ -183,6 +188,7 @@ public class StateContext {
     commandQueue = new LinkedList<>();
     cmdStatusMap = new ConcurrentHashMap<>();
     incrementalReportsQueue = new HashMap<>();
+    drProgressReports = new HashMap<>();
     containerReports = new AtomicReference<>();
     nodeReport = new AtomicReference<>();
     pipelineReports = new AtomicReference<>();
@@ -318,6 +324,140 @@ public class StateContext {
   }
 
   /**
+   * Queues an incremental container report and requests an immediate
+   * heartbeat. The report is not sent synchronously by this method.
+   *
+   * @param report container replica report to queue
+   */
+  public void sendIncrementalContainerReport(ContainerReplicaProto report) {
+    addIncrementalReport(IncrementalContainerReportProto.newBuilder()
+        .addReport(report)
+        .build());
+    if (parentDatanodeStateMachine != null) {
+      parentDatanodeStateMachine.triggerHeartbeat();
+    }
+  }
+
+  /**
+   * Adds a DR progress report, replacing older pending progress for the same
+   * container assignment target when the new report carries newer evidence.
+   * This keeps routine progress reports bounded to one pending report per
+   * target while still allowing important lifecycle states to overtake routine
+   * progress.
+   *
+   * @param report DR container replication progress report
+   */
+  public void addIncrementalDRContainerReplicationReport(
+      DRContainerReplicationReportProto report) {
+    if (report == null) {
+      return;
+    }
+    synchronized (drProgressReportsLock) {
+      for (HostAndPort endpoint : endpoints) {
+        addDRProgressReport(endpoint, report);
+      }
+    }
+  }
+
+  private void addDRProgressReport(HostAndPort endpoint,
+      DRContainerReplicationReportProto report) {
+    LinkedHashMap<DRProgressKey, DRContainerReplicationReportProto> reports =
+        drProgressReports.get(endpoint);
+    if (reports == null) {
+      return;
+    }
+    DRProgressKey key = new DRProgressKey(report);
+    DRContainerReplicationReportProto existing = reports.get(key);
+    if (existing == null || shouldReplaceDRProgressReport(existing, report)) {
+      reports.put(key, report);
+    }
+  }
+
+  /**
+   * Returns true when an unsent DR progress report should be replaced by a
+   * newer report for the same container assignment target.
+   *
+   * <p>The replacement rule is intentionally conservative: terminal or
+   * operator-relevant states have priority over routine streaming progress,
+   * routine progress can only advance by durable BCSID, source BCSID, or report
+   * time, and CAUGHT_UP_CLOSED is not accepted until its durable BCSID has
+   * reached the source BCSID when the source BCSID is known. This prevents a
+   * delayed or lower-progress report from replacing a more useful pending
+   * report while keeping heartbeat payloads small.
+   */
+  private static boolean shouldReplaceDRProgressReport(
+      DRContainerReplicationReportProto existing,
+      DRContainerReplicationReportProto updated) {
+    if (!isCaughtUpClosedAtOrBeyondSource(updated)) {
+      return false;
+    }
+    int existingPriority = drProgressStatusPriority(existing.getStatus());
+    int updatedPriority = drProgressStatusPriority(updated.getStatus());
+    if (updatedPriority != existingPriority) {
+      return updatedPriority > existingPriority;
+    }
+    if (isRoutineDRProgressStatus(updated.getStatus()) ||
+        updated.getStatus() == DRContainerReplicationReportProto.Status.FAILED ||
+        updated.getStatus() == DRContainerReplicationReportProto.Status.FALLBACK_REQUIRED ||
+        updated.getStatus() == DRContainerReplicationReportProto.Status.CAUGHT_UP_CLOSED) {
+      return compareDRProgress(updated, existing) >= 0;
+    }
+    return updated.getReportTime() >= existing.getReportTime();
+  }
+
+  private static boolean isCaughtUpClosedAtOrBeyondSource(
+      DRContainerReplicationReportProto report) {
+    return report.getStatus() != DRContainerReplicationReportProto.Status.CAUGHT_UP_CLOSED ||
+        !report.hasSourceBlockCommitSequenceId() ||
+        report.getDurableBlockCommitSequenceId() >= report.getSourceBlockCommitSequenceId();
+  }
+
+  private static int compareDRProgress(
+      DRContainerReplicationReportProto left,
+      DRContainerReplicationReportProto right) {
+    int durableComparison = Long.compare(
+        left.getDurableBlockCommitSequenceId(),
+        right.getDurableBlockCommitSequenceId());
+    if (durableComparison != 0) {
+      return durableComparison;
+    }
+    int sourceComparison = Long.compare(left.getSourceBlockCommitSequenceId(),
+        right.getSourceBlockCommitSequenceId());
+    if (sourceComparison != 0) {
+      return sourceComparison;
+    }
+    return Long.compare(left.getReportTime(), right.getReportTime());
+  }
+
+  private static int drProgressStatusPriority(
+      DRContainerReplicationReportProto.Status status) {
+    if (status == DRContainerReplicationReportProto.Status.CHECKSUM_VALIDATED ||
+        status == DRContainerReplicationReportProto.Status.CHECKSUM_MISMATCH) {
+      return 5;
+    }
+    if (status == DRContainerReplicationReportProto.Status.CAUGHT_UP_CLOSED) {
+      return 4;
+    }
+    if (status == DRContainerReplicationReportProto.Status.FALLBACK_REQUIRED) {
+      return 3;
+    }
+    if (status == DRContainerReplicationReportProto.Status.FAILED) {
+      return 2;
+    }
+    if (isRoutineDRProgressStatus(status)) {
+      return 1;
+    }
+    return 0;
+  }
+
+  private static boolean isRoutineDRProgressStatus(
+      DRContainerReplicationReportProto.Status status) {
+    return status == DRContainerReplicationReportProto.Status.STREAMING ||
+        status == DRContainerReplicationReportProto.Status.NO_NEW_DELTAS ||
+        status == DRContainerReplicationReportProto.Status.CAUGHT_UP;
+  }
+
+  /**
    * refresh Full report.
    *
    * @param report report to be refreshed
@@ -355,16 +495,24 @@ public class StateContext {
       LOG.debug("endpoint: {}, size of reportsToPutBack: {}",
           endpoint, reportsToPutBack.size());
     }
+    List<Message> incrementalReportsToPutBack = new ArrayList<>();
     // We don't expect too much reports to be put back
     for (Message report : reportsToPutBack) {
       final Descriptor descriptor = report.getDescriptorForType();
       Objects.requireNonNull(descriptor, "descriptor == null");
       final String reportType = descriptor.getFullName();
       Objects.requireNonNull(reportType, "reportType == null");
+      if (report instanceof DRContainerReplicationReportProto) {
+        synchronized (drProgressReportsLock) {
+          addDRProgressReport(endpoint, (DRContainerReplicationReportProto) report);
+        }
+      } else {
+        incrementalReportsToPutBack.add(report);
+      }
     }
     synchronized (incrementalReportsQueue) {
       if (incrementalReportsQueue.containsKey(endpoint)) {
-        incrementalReportsQueue.get(endpoint).addAll(0, reportsToPutBack);
+        incrementalReportsQueue.get(endpoint).addAll(0, incrementalReportsToPutBack);
       }
     }
   }
@@ -397,6 +545,7 @@ public class StateContext {
       HostAndPort endpoint) {
     List<Message> reports = getFullReports(endpoint, Integer.MAX_VALUE);
     reports.addAll(getIncrementalReports(endpoint, Integer.MAX_VALUE - reports.size()));
+    reports.addAll(getDRProgressReports(endpoint, Integer.MAX_VALUE - reports.size()));
     return reports;
   }
 
@@ -410,7 +559,32 @@ public class StateContext {
     List<Message> reports = getFullReports(endpoint, maxLimit);
     reports.addAll(getIncrementalReportsExcludingCommandStatus(
         endpoint, maxLimit - reports.size()));
+    reports.addAll(getDRProgressReports(endpoint, maxLimit - reports.size()));
     return reports;
+  }
+
+  private List<Message> getDRProgressReports(HostAndPort endpoint, int maxLimit) {
+    List<Message> reportsToReturn = new LinkedList<>();
+    synchronized (drProgressReportsLock) {
+      LinkedHashMap<DRProgressKey, DRContainerReplicationReportProto> reports = drProgressReports.get(endpoint);
+      if (reports != null) {
+        Iterator<Map.Entry<DRProgressKey, DRContainerReplicationReportProto>> i = reports.entrySet().iterator();
+        int reportsToDrain = min(reports.size(), maxLimit);
+        while (i.hasNext() && reportsToDrain > 0) {
+          reportsToReturn.add(i.next().getValue());
+          i.remove();
+          reportsToDrain--;
+        }
+      }
+    }
+    return reportsToReturn;
+  }
+
+  private int getDRProgressReportQueueSize(HostAndPort endpoint) {
+    synchronized (drProgressReportsLock) {
+      LinkedHashMap<DRProgressKey, DRContainerReplicationReportProto> reports = drProgressReports.get(endpoint);
+      return reports == null ? 0 : reports.size();
+    }
   }
 
   /**
@@ -1030,6 +1204,9 @@ public class StateContext {
       this.containerActions.put(endpoint, new LinkedList<>());
       this.pipelineActions.put(endpoint, new PipelineActionMap());
       this.incrementalReportsQueue.put(endpoint, new LinkedList<>());
+      synchronized (drProgressReportsLock) {
+        this.drProgressReports.put(endpoint, new LinkedHashMap<>());
+      }
       Map<String, AtomicBoolean> mp = new HashMap<>();
       fullReportTypeList.forEach(e -> {
         mp.putIfAbsent(e, new AtomicBoolean(true));
@@ -1046,6 +1223,9 @@ public class StateContext {
     this.containerActions.remove(endpoint);
     this.pipelineActions.remove(endpoint);
     this.incrementalReportsQueue.remove(endpoint);
+    synchronized (drProgressReportsLock) {
+      this.drProgressReports.remove(endpoint);
+    }
     this.isFullReportReadyToBeSent.remove(endpoint);
     if (getQueueMetrics() != null) {
       getQueueMetrics().removeEndpoint(endpoint);
@@ -1090,7 +1270,8 @@ public class StateContext {
 
   public Map<HostAndPort, Integer> getIncrementalReportQueueSize() {
     return incrementalReportsQueue.entrySet().stream()
-        .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().size()));
+        .collect(Collectors.toMap(Map.Entry::getKey,
+            e -> e.getValue().size() + getDRProgressReportQueueSize(e.getKey())));
   }
 
   public DatanodeQueueMetrics getQueueMetrics() {
@@ -1173,6 +1354,36 @@ public class StateContext {
       final PipelineKey that = (PipelineKey) obj;
       return Objects.equals(this.action, that.action)
           && Objects.equals(this.pipelineID, that.pipelineID);
+    }
+  }
+
+  private static final class DRProgressKey {
+    private final long containerID;
+    private final long assignmentEpoch;
+    private final String targetUuid;
+
+    DRProgressKey(DRContainerReplicationReportProto report) {
+      this.containerID = report.getContainerID();
+      this.assignmentEpoch = report.getAssignmentEpoch();
+      this.targetUuid = report.getTarget().getUuid();
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(containerID, assignmentEpoch, targetUuid);
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+      if (this == obj) {
+        return true;
+      } else if (!(obj instanceof DRProgressKey)) {
+        return false;
+      }
+      DRProgressKey that = (DRProgressKey) obj;
+      return containerID == that.containerID
+          && assignmentEpoch == that.assignmentEpoch
+          && Objects.equals(targetUuid, that.targetUuid);
     }
   }
 }

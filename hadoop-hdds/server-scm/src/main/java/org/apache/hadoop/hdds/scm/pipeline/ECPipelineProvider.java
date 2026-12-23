@@ -145,4 +145,7 @@ public class ECPipelineProvider extends PipelineProvider<ECReplicationConfig> {
   protected void close(Pipeline pipeline) throws IOException {
   }
 
+  PlacementPolicy getPlacementPolicy() {
+    return placementPolicy;
+  }
 }

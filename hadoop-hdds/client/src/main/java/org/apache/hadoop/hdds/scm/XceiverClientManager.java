@@ -43,6 +43,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import org.apache.hadoop.hdds.HddsUtils;
 import org.apache.hadoop.hdds.conf.Config;
 import org.apache.hadoop.hdds.conf.ConfigGroup;
@@ -284,6 +285,11 @@ public class XceiverClientManager extends XceiverClientCreator {
   private String getPipelineCacheKey(Pipeline pipeline, boolean topologyAware, boolean allowShortCircuit) {
     StringBuilder key = new StringBuilder()
         .append(pipeline.getId().getId()).append('-').append(pipeline.getType());
+    if (pipeline.getType() == HddsProtos.ReplicationType.STAND_ALONE && pipeline.hasDRReplicas()) {
+      // Containers sharing a source pipeline can have different DR read locations.
+      key.append(":dr=").append(pipeline.getDRNodes().stream().map(DatanodeDetails::getUuidString)
+          .collect(Collectors.joining(",")));
+    }
     boolean isEC = pipeline.getType() == HddsProtos.ReplicationType.EC;
     DatanodeDetails localDN = null;
     boolean shortCircuitPipeline = false;

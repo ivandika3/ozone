@@ -46,6 +46,9 @@ public enum ClientVersion implements ComponentVersion {
       "This client version can read multipart keys whose parts in an " +
           "encrypted bucket have their own IV."),
 
+  DR_AWARE_PIPELINE(5,
+      "This client version can fall back to the DR replicas of a read pipeline."),
+
   FUTURE_VERSION(-1, "Used internally by the server when the server side is older and an"
       + " unknown client version has arrived from the client.");
 

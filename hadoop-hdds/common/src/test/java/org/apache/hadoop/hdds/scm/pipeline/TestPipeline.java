@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.hdds.scm.pipeline;
 
+import static java.util.Collections.emptyList;
 import static java.util.Collections.singletonList;
 import static org.apache.hadoop.hdds.protocol.DatanodeDetails.Port.Name.ALL_PORTS;
 import static org.apache.hadoop.hdds.protocol.DatanodeDetails.Port.Name.V0_PORTS;
@@ -47,6 +48,42 @@ import org.junit.jupiter.api.Test;
  * Test for {@link Pipeline}.
  */
 public class TestPipeline {
+
+  @Test
+  public void drMembersAreSerializedOnlyForDrAwareClients() throws IOException {
+    DatanodeDetails drNode = randomDatanodeDetails();
+    Pipeline subject = MockPipeline.createPipeline(3).toBuilder()
+        .setDrEnabled(true)
+        .setDRNodes(singletonList(drNode))
+        .build();
+    assertTrue(subject.isDrEnabled());
+    assertTrue(subject.isDRReplica(drNode));
+    assertEquals(4, subject.getNodesInOrderWithDRFallback().size());
+
+    HddsProtos.Pipeline proto = subject.getProtobufMessage(ClientVersion.DR_AWARE_PIPELINE);
+    assertTrue(proto.getDrEnabled());
+    assertEquals(3, proto.getMembersCount());
+    assertEquals(1, proto.getDrMembersCount());
+    Pipeline decoded = Pipeline.getFromProtobuf(proto);
+    assertTrue(decoded.isDrEnabled());
+    assertEquals(singletonList(drNode), decoded.getDRNodes());
+
+    // Older clients do not get the DR replicas they cannot handle.
+    assertEquals(0, subject.getProtobufMessage(ClientVersion.MULTIPART_PART_IV_SUPPORT).getDrMembersCount());
+  }
+
+  @Test
+  public void drOnlyReadPipelineExposesDrNodesAsMembers() throws IOException {
+    DatanodeDetails drNode = randomDatanodeDetails();
+    Pipeline subject = MockPipeline.createPipeline(3).toBuilder()
+        .setNodes(emptyList())
+        .setDRNodes(singletonList(drNode))
+        .build();
+
+    HddsProtos.Pipeline proto = subject.getProtobufMessage(ClientVersion.CURRENT);
+    assertEquals(1, proto.getMembersCount());
+    assertEquals(0, proto.getDrMembersCount());
+  }
 
   @Test
   public void protoIncludesNewPortsOnlyForV1() throws IOException {
@@ -278,6 +315,22 @@ public class TestPipeline {
     assertEquals(node.getID().toPipelineID(), copy.getId());
     assertEquals(subject.getReplicaIndex(node), copy.getReplicaIndex(node));
     assertEquals(StandaloneReplicationConfig.getInstance(ONE), copy.getReplicationConfig());
+  }
+
+  @Test
+  void testCopyForReadFromDRNode() throws IOException {
+    DatanodeDetails drNode = randomDatanodeDetails();
+    Pipeline subject = MockPipeline.createRatisPipeline().toBuilder()
+        .setDRNodes(singletonList(drNode))
+        .build();
+
+    Pipeline drCopy = subject.copyForReadFromNode(drNode);
+    assertEquals(singletonList(drNode), drCopy.getNodes());
+    assertEquals(emptyList(), drCopy.getDRNodes());
+
+    // A single node read from a source member must not fall back to the DR replica.
+    Pipeline sourceCopy = subject.copyForReadFromNode(subject.getFirstNode());
+    assertEquals(emptyList(), sourceCopy.getDRNodes());
   }
 
   @Test

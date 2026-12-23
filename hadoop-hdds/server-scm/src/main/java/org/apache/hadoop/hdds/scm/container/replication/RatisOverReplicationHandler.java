@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.hdds.scm.container.replication;
 
+import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -31,6 +32,7 @@ import org.apache.hadoop.hdds.scm.ContainerPlacementStatus;
 import org.apache.hadoop.hdds.scm.PlacementPolicy;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.node.states.NodeNotFoundException;
 import org.apache.ratis.protocol.exceptions.NotLeaderException;
 import org.slf4j.Logger;
@@ -47,11 +49,18 @@ public class RatisOverReplicationHandler
       LoggerFactory.getLogger(RatisOverReplicationHandler.class);
 
   private final ReplicationManager replicationManager;
+  private final SCMDRReplicationManager drReplicationManager;
 
   public RatisOverReplicationHandler(PlacementPolicy placementPolicy,
       ReplicationManager replicationManager) {
+    this(placementPolicy, replicationManager, null);
+  }
+
+  public RatisOverReplicationHandler(PlacementPolicy placementPolicy, ReplicationManager replicationManager,
+      @Nullable SCMDRReplicationManager drReplicationManager) {
     super(placementPolicy);
     this.replicationManager = replicationManager;
+    this.drReplicationManager = drReplicationManager;
   }
 
   /**
@@ -264,6 +273,10 @@ public class RatisOverReplicationHandler
         // if they fail to delete, we continue to mark them as deleted by
         // reducing the excess so healthy container are not removed later in
         // this method.
+        if (drReplicationManager != null &&
+            !drReplicationManager.canDeleteReplica(containerInfo, replica.getDatanodeDetails(), true)) {
+          continue;
+        }
         try {
           replicationManager.sendThrottledDeleteCommand(containerInfo,
               replica.getReplicaIndex(), replica.getDatanodeDetails(), true);
@@ -293,8 +306,13 @@ public class RatisOverReplicationHandler
       if (excess == 0) {
         break;
       }
-      if (super.isPlacementStatusActuallyEqualAfterRemove(originalPlacementStatus, replicaSet, replica,
-          containerInfo.getReplicationFactor().getNumber())) {
+      boolean placementAccepted = super.isPlacementStatusActuallyEqualAfterRemove(originalPlacementStatus,
+          replicaSet, replica, containerInfo.getReplicationFactor().getNumber());
+      if (drReplicationManager != null) {
+        placementAccepted = drReplicationManager.canDeleteReplica(containerInfo, replica.getDatanodeDetails(),
+            placementAccepted);
+      }
+      if (placementAccepted) {
         try {
           replicationManager.sendThrottledDeleteCommand(containerInfo,
               replica.getReplicaIndex(), replica.getDatanodeDetails(), true);

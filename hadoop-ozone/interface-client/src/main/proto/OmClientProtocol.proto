@@ -826,6 +826,17 @@ message ListVolumeResponse {
     repeated VolumeInfo volumeInfo = 2;
 }
 
+/**
+ * DR override of a bucket. DR_UNSET removes the override so that the bucket
+ * inherits the OM default.
+ */
+enum DROption {
+    DR_UNSPECIFIED = 0;
+    DR_ENABLED = 1;
+    DR_DISABLED = 2;
+    DR_UNSET = 3;
+}
+
 message BucketInfo {
     required string volumeName = 1;
     required string bucketName = 2;
@@ -850,6 +861,8 @@ message BucketInfo {
     optional uint64 snapshotUsedBytes = 21;
     optional uint64 snapshotUsedNamespace = 22;
     repeated hadoop.hdds.KeyValue tags = 23;
+    // DR override of the bucket, unset to inherit the OM default
+    optional bool drEnabled = 1007;
 }
 
 enum BucketLayoutProto {
@@ -924,6 +937,7 @@ message BucketArgs {
     optional hadoop.hdds.DefaultReplicationConfig defaultReplicationConfig = 11;
     optional BucketEncryptionInfoProto bekInfo = 12;
     repeated hadoop.hdds.KeyValue tags = 13;
+    optional DROption drOption = 1008;
 }
 
 message PrefixInfo {

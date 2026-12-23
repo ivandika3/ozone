@@ -31,6 +31,7 @@ import org.apache.hadoop.hdds.scm.PlacementPolicy;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
 import org.apache.hadoop.hdds.scm.container.placement.algorithms.ContainerPlacementPolicyFactory;
 import org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementMetrics;
+import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
@@ -47,20 +48,30 @@ public class PipelineFactory {
   PipelineFactory(NodeManager nodeManager, PipelineStateManager stateManager,
                   ConfigurationSource conf, EventPublisher eventPublisher,
                   SCMContext scmContext, ScmVersionManager versionManager) {
+    this(nodeManager, stateManager, null, conf, eventPublisher, scmContext, versionManager);
+  }
+
+  PipelineFactory(NodeManager nodeManager, PipelineStateManager stateManager,
+                  DataCenterManager dataCenterManager,
+                  ConfigurationSource conf, EventPublisher eventPublisher,
+                  SCMContext scmContext, ScmVersionManager versionManager) {
     providers = new HashMap<>();
     providers.put(ReplicationType.STAND_ALONE,
         new SimplePipelineProvider(nodeManager, stateManager));
     providers.put(ReplicationType.RATIS,
         new RatisPipelineProvider(nodeManager,
-            stateManager, conf,
+            stateManager, dataCenterManager, conf,
             eventPublisher, scmContext));
     providers.put(ReplicationType.CHAINED,
         new ChainedPipelineProvider(nodeManager, stateManager, conf, eventPublisher, scmContext, versionManager));
-    PlacementPolicy ecPlacementPolicy;
+    PlacementPolicy ecPlacementPolicy = PipelinePlacementPolicyFactory.getECPolicy(
+        nodeManager, stateManager, dataCenterManager, conf);
     try {
-      ecPlacementPolicy = ContainerPlacementPolicyFactory.getECPolicy(conf,
-          nodeManager, nodeManager.getClusterNetworkTopologyMap(), true,
-          SCMContainerPlacementMetrics.create());
+      if (ecPlacementPolicy == null) {
+        ecPlacementPolicy = ContainerPlacementPolicyFactory.getECPolicy(conf,
+            nodeManager, dataCenterManager, nodeManager.getClusterNetworkTopologyMap(), true,
+            SCMContainerPlacementMetrics.create());
+      }
     } catch (SCMException e) {
       throw new RuntimeException("Unable to get the container placement policy",
           e);
@@ -85,8 +96,14 @@ public class PipelineFactory {
       ReplicationConfig replicationConfig, List<DatanodeDetails> excludedNodes,
       List<DatanodeDetails> favoredNodes)
       throws IOException {
-    Pipeline pipeline = providers.get(replicationConfig.getReplicationType())
-        .create(replicationConfig, excludedNodes, favoredNodes);
+    return create(replicationConfig, excludedNodes, favoredNodes, false);
+  }
+
+  public Pipeline create(ReplicationConfig replicationConfig, List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, boolean drEnabled) throws IOException {
+    final PipelineProvider provider = providers.get(replicationConfig.getReplicationType());
+    Pipeline pipeline = drEnabled ? provider.create(replicationConfig, excludedNodes, favoredNodes, true)
+        : provider.create(replicationConfig, excludedNodes, favoredNodes);
     checkPipeline(pipeline);
     return pipeline;
   }
@@ -134,5 +151,13 @@ public class PipelineFactory {
   protected void setProviders(
       Map<ReplicationType, PipelineProvider> providers) {
     this.providers = providers;
+  }
+
+  PlacementPolicy getEcPlacementPolicy() {
+    PipelineProvider provider = providers.get(ReplicationType.EC);
+    if (provider instanceof ECPipelineProvider) {
+      return ((ECPipelineProvider) provider).getPlacementPolicy();
+    }
+    return null;
   }
 }

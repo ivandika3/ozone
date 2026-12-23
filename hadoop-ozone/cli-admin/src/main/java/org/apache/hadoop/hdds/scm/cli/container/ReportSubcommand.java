@@ -127,7 +127,24 @@ public class ReportSubcommand extends ScmSubcommand {
     blankLine();
     outputContainerHealthStats(report);
     blankLine();
+    outputDrPlacementStats(report);
+    if (report.hasPlacementStats()) {
+      blankLine();
+    }
     outputContainerSamples(report);
+  }
+
+  private void outputDrPlacementStats(ReplicationManagerReport report) {
+    if (!report.hasPlacementStats()) {
+      return;
+    }
+    outputHeading("DR Placement Summary");
+    for (ReplicationManagerReport.PlacementState state : ReplicationManagerReport.PlacementState.values()) {
+      long stat = report.getStat(state);
+      if (stat != -1) {
+        output(state + ": " + stat);
+      }
+    }
   }
 
   private void outputHeader(long epochMs) {
@@ -169,6 +186,21 @@ public class ReportSubcommand extends ScmSubcommand {
             .map(ContainerID::toString)
             .collect(Collectors.joining(", ")));
         blankLine();
+      }
+    }
+    if (report.hasPlacementStats()) {
+      for (ReplicationManagerReport.PlacementState state : ReplicationManagerReport.PlacementState.values()) {
+        List<ContainerID> containers = report.getSample(state);
+        if (!containers.isEmpty()) {
+          String sampleDescription = state == ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED
+              ? "Largest " : "First ";
+          output(sampleDescription + report.getSampleLimit() + " " + state + " containers:");
+          output(containers
+              .stream()
+              .map(ContainerID::toString)
+              .collect(Collectors.joining(", ")));
+          blankLine();
+        }
       }
     }
   }

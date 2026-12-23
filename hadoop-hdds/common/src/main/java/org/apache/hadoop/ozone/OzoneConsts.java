@@ -149,6 +149,7 @@ public final class OzoneConsts {
   // Metadata keys for datanode containers.
   public static final String DELETE_TRANSACTION_KEY = "#delTX";
   public static final String BLOCK_COMMIT_SEQUENCE_ID = "#BCSID";
+  public static final String DR_LATEST_EOF_BLOCK_COMMIT_SEQUENCE_ID = "#DR_LATEST_EOF_BCSID";
   public static final String BLOCK_COUNT = "#BLOCKCOUNT";
   public static final String CONTAINER_BYTES_USED = "#BYTESUSED";
   public static final String PENDING_DELETE_BLOCK_COUNT = "#PENDINGDELETEBLOCKCOUNT";
@@ -245,6 +246,9 @@ public final class OzoneConsts {
   public static final String DATA_SCAN_TIMESTAMP = "dataScanTimestamp";
   public static final String ORIGIN_PIPELINE_ID = "originPipelineId";
   public static final String ORIGIN_NODE_ID = "originNodeId";
+  public static final String DR_ENABLED = "drEnabled";
+  public static final String DR_REPLICA = "drReplica";
+  public static final String DR_ASSIGNMENT_EPOCH = "drAssignmentEpoch";
   public static final String SCHEMA_VERSION = "schemaVersion";
   public static final String REPLICA_INDEX = "replicaIndex";
 

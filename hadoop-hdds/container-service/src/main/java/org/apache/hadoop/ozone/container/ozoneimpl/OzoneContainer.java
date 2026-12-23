@@ -35,6 +35,7 @@ import static org.apache.hadoop.ozone.container.ozoneimpl.ContainerScannerConfig
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Maps;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
+import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -104,10 +105,14 @@ import org.apache.hadoop.ozone.container.common.volume.StorageVolumeChecker;
 import org.apache.hadoop.ozone.container.diskbalancer.DiskBalancerConfiguration;
 import org.apache.hadoop.ozone.container.diskbalancer.DiskBalancerInfo;
 import org.apache.hadoop.ozone.container.diskbalancer.DiskBalancerService;
+import org.apache.hadoop.ozone.container.dr.ContainerDRReplicationConfig;
+import org.apache.hadoop.ozone.container.dr.DRBlockDeltaRetentionService;
+import org.apache.hadoop.ozone.container.keyvalue.KeyValueHandler;
 import org.apache.hadoop.ozone.container.keyvalue.statemachine.background.StaleRecoveringContainerScrubbingService;
 import org.apache.hadoop.ozone.container.metadata.WitnessedContainerMetadataStore;
 import org.apache.hadoop.ozone.container.metadata.WitnessedContainerMetadataStoreImpl;
 import org.apache.hadoop.ozone.container.replication.ContainerImporter;
+import org.apache.hadoop.ozone.container.replication.DRContainerReplicationSource;
 import org.apache.hadoop.ozone.container.replication.ReplicationServer;
 import org.apache.hadoop.ozone.container.replication.ReplicationServer.ReplicationConfig;
 import org.apache.hadoop.ozone.container.upgrade.VersionedDatanodeFeatures.SchemaV3;
@@ -148,6 +153,9 @@ public class OzoneContainer {
   private final BlockDeletingService blockDeletingService;
   private final StaleRecoveringContainerScrubbingService
       recoveringContainerScrubbingService;
+  @Nullable
+  private final DRBlockDeltaRetentionService drBlockDeltaRetentionService;
+  private final ContainerDRReplicationConfig containerDRConfig;
   private final GrpcTlsConfig tlsClientConfig;
   private DiskBalancerService diskBalancerService;
   private final Object initializationLock = new Object();
@@ -186,6 +194,7 @@ public class OzoneContainer {
       SecretKeyVerifierClient secretKeyClient,
       VolumeChoosingPolicy volumeChoosingPolicy) throws IOException {
     config = conf;
+    containerDRConfig = conf.getObject(ContainerDRReplicationConfig.class);
     this.datanodeDetails = datanodeDetails;
     this.context = context;
     this.startupProgress = hddsDatanodeService != null && hddsDatanodeService.getStartupProgress() != null
@@ -253,14 +262,20 @@ public class OzoneContainer {
 
     writeChannel = XceiverServerRatis.newXceiverServerRatis(hddsDatanodeService,
         datanodeDetails, config, hddsDispatcher, controller, certClient, context);
+    hddsDispatcher.setPipelineDrEnabled(writeChannel::isDrEnabled);
 
+    final KeyValueHandler keyValueHandler = (KeyValueHandler) handlers.get(ContainerType.KeyValueContainer);
+    final DRContainerReplicationSource drReplicationSource =
+        new DRContainerReplicationSource(controller, keyValueHandler.getChunkManager(), containerDRConfig);
     replicationServer = new ReplicationServer(
         conf.getObject(ReplicationConfig.class),
         secConf,
         certClient,
         new ContainerImporter(conf, containerSet, controller,
             volumeSet, volumeChoosingPolicy),
-        datanodeDetails.threadNamePrefix());
+        datanodeDetails.threadNamePrefix(),
+        containerDRConfig,
+        drReplicationSource);
 
     final int threadCountPerDisk = conf.getObject(DatanodeConfiguration.class).getNumReadThreadPerVolume();
     final int numberOfDisks = HddsServerUtil.getDatanodeStorageDirs(conf).size();
@@ -315,6 +330,10 @@ public class OzoneContainer {
           HddsConfigKeys.HDDS_DATANODE_DISK_BALANCER_ENABLED_KEY + " configuration key.");
     }
 
+    drBlockDeltaRetentionService = dnConf.isDrBlockDeltaRetentionEnabled()
+        ? new DRBlockDeltaRetentionService(containerSet, volumeSet, config, datanodeDetails.threadNamePrefix())
+        : null;
+
     Duration recoveringContainerScrubbingSvcInterval =
         dnConf.getRecoveringContainerScrubInterval();
 
@@ -363,6 +382,10 @@ public class OzoneContainer {
 
   public GrpcTlsConfig getTlsClientConfig() {
     return tlsClientConfig;
+  }
+
+  public ContainerDRReplicationConfig getContainerDRReplicationConfig() {
+    return containerDRConfig;
   }
 
   /**
@@ -415,6 +438,7 @@ public class OzoneContainer {
     // After all containers have been processed, turn off container
     // inspectors so they are not hit during normal datanode execution.
     ContainerInspectorUtil.unload();
+    containerSet.markContainerSetLoaded();
 
     LOG.info("Build ContainerSet costs {}s",
         (Time.monotonicNow() - startTime) / 1000);
@@ -699,6 +723,9 @@ public class OzoneContainer {
       diskBalancerService.start();
     }
     recoveringContainerScrubbingService.start();
+    if (drBlockDeltaRetentionService != null) {
+      drBlockDeltaRetentionService.start();
+    }
 
     initHddsVolumeContainer();
     startupProgress.endPhase(DatanodeStartupPhase.STARTING_SERVICES);
@@ -743,6 +770,9 @@ public class OzoneContainer {
       diskBalancerService.shutdown();
     }
     recoveringContainerScrubbingService.shutdown();
+    if (drBlockDeltaRetentionService != null) {
+      drBlockDeltaRetentionService.shutdown();
+    }
     IOUtils.closeQuietly(metrics);
     ContainerMetrics.remove();
     checksumTreeManager.stop();

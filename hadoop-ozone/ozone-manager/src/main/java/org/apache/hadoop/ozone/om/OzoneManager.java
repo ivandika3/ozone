@@ -64,6 +64,7 @@ import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_KEY_DELETING_LIMIT_P
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_ADDRESS_KEY;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_BOOTSTRAP_CHECKPOINT_HEADROOM_RATIO_KEY;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_BOOTSTRAP_MIN_SPACE_KEY;
+import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_DR_DEFAULT_ENABLED;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_EDEKCACHELOADER_INITIAL_DELAY_MS_DEFAULT;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_EDEKCACHELOADER_INITIAL_DELAY_MS_KEY;
 import static org.apache.hadoop.ozone.om.OMConfigKeys.OZONE_OM_EDEKCACHELOADER_INTERVAL_MS_DEFAULT;
@@ -596,7 +597,8 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
             .register(OZONE_BLACKLIST_USERS, this::reconfOzoneBlacklistUsers)
             .register(OZONE_BLACKLIST_GROUPS, this::reconfOzoneBlacklistGroups)
             .register(OZONE_READ_BLACKLIST_USERS, this::reconfOzoneReadBlacklistUsers)
-            .register(OZONE_READ_BLACKLIST_GROUPS, this::reconfOzoneReadBlacklistGroups);
+            .register(OZONE_READ_BLACKLIST_GROUPS, this::reconfOzoneReadBlacklistGroups)
+            .register(OZONE_OM_DR_DEFAULT_ENABLED, this::reconfOzoneDrDefaultEnabled);
     reconfigurationHandler.register(keyLifecycleServiceConfig)
         .registerCompleteCallback(this::reconfKeyLifecycleService);
 
@@ -6269,6 +6271,14 @@ public final class OzoneManager extends ServiceRuntimeInfoImpl
     LOG.info("Load conf {} : {}, and now readOnly admins are: {}",
         OZONE_READONLY_ADMINISTRATORS, newVal, pReadOnlyAdmins);
     return String.valueOf(newVal);
+  }
+
+  private String reconfOzoneDrDefaultEnabled(String newVal) {
+    if (newVal != null && !"true".equalsIgnoreCase(newVal) && !"false".equalsIgnoreCase(newVal)) {
+      throw new IllegalArgumentException(OZONE_OM_DR_DEFAULT_ENABLED + " must be true or false");
+    }
+    LOG.info("Reconfigured {} to {}", OZONE_OM_DR_DEFAULT_ENABLED, newVal);
+    return newVal;
   }
 
   private String reconfOzoneBlacklistUsers(String newVal) {

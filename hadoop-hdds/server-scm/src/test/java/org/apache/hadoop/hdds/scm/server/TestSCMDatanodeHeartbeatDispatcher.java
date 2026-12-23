@@ -20,6 +20,7 @@ package org.apache.hadoop.hdds.scm.server;
 import static org.apache.hadoop.hdds.protocol.MockDatanodeDetails.randomDatanodeDetails;
 import static org.apache.hadoop.hdds.scm.events.SCMEvents.CMD_STATUS_REPORT;
 import static org.apache.hadoop.hdds.scm.events.SCMEvents.CONTAINER_REPORT;
+import static org.apache.hadoop.hdds.scm.events.SCMEvents.DR_CONTAINER_REPLICATION_REPORT;
 import static org.apache.hadoop.hdds.scm.events.SCMEvents.NODE_REPORT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,12 +32,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.apache.hadoop.hdds.protocol.DatanodeDetails;
 import org.apache.hadoop.hdds.protocol.DatanodeID;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.CommandStatusReportsProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReportsProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.DRContainerReplicationReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.DatanodeVersionProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.NodeReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMHeartbeatRequestProto;
@@ -45,6 +49,7 @@ import org.apache.hadoop.hdds.scm.node.NodeStatus;
 import org.apache.hadoop.hdds.scm.node.states.NodeNotFoundException;
 import org.apache.hadoop.hdds.scm.server.SCMDatanodeHeartbeatDispatcher.CommandStatusReportFromDatanode;
 import org.apache.hadoop.hdds.scm.server.SCMDatanodeHeartbeatDispatcher.ContainerReportFromDatanode;
+import org.apache.hadoop.hdds.scm.server.SCMDatanodeHeartbeatDispatcher.DRContainerReplicationReportFromDatanode;
 import org.apache.hadoop.hdds.scm.server.SCMDatanodeHeartbeatDispatcher.NodeReportFromDatanode;
 import org.apache.hadoop.hdds.server.events.Event;
 import org.apache.hadoop.hdds.server.events.EventPublisher;
@@ -93,6 +98,46 @@ public class TestSCMDatanodeHeartbeatDispatcher {
     assertEquals(1, eventReceived.get());
 
 
+  }
+
+  @Test
+  public void testDRContainerReplicationReportDispatcher() throws IOException, NodeNotFoundException {
+    List<DRContainerReplicationReportFromDatanode> received = new ArrayList<>();
+    NodeManager mockNodeManager = mock(NodeManager.class);
+    when(mockNodeManager.isNodeRegistered(any())).thenReturn(true);
+    when(mockNodeManager.getNodeStatus(any())).thenReturn(NodeStatus.inServiceHealthy());
+    SCMDatanodeHeartbeatDispatcher dispatcher = new SCMDatanodeHeartbeatDispatcher(mockNodeManager,
+        new EventPublisher() {
+          @Override
+          public <PAYLOAD, EVENT extends Event<PAYLOAD>> void fireEvent(EVENT event, PAYLOAD payload) {
+            assertEquals(DR_CONTAINER_REPLICATION_REPORT, event);
+            received.add((DRContainerReplicationReportFromDatanode) payload);
+          }
+        });
+    DatanodeDetails datanodeDetails = randomDatanodeDetails();
+    DRContainerReplicationReportProto report1 = drReport(1L, datanodeDetails);
+    DRContainerReplicationReportProto report2 = drReport(2L, datanodeDetails);
+
+    dispatcher.dispatch(SCMHeartbeatRequestProto.newBuilder()
+        .setDatanodeDetails(datanodeDetails.getProtoBufMessage())
+        .addDrContainerReplicationReports(report1)
+        .addDrContainerReplicationReports(report2)
+        .build());
+
+    assertEquals(2, received.size());
+    assertEquals(report1, received.get(0).getReport());
+    assertEquals(report2, received.get(1).getReport());
+    assertEquals(datanodeDetails, received.get(0).getDatanodeDetails());
+  }
+
+  private static DRContainerReplicationReportProto drReport(long containerID, DatanodeDetails target) {
+    return DRContainerReplicationReportProto.newBuilder()
+        .setContainerID(containerID)
+        .setSource(randomDatanodeDetails().getProtoBufMessage())
+        .setTarget(target.getProtoBufMessage())
+        .setAssignmentEpoch(1L)
+        .setDurableBlockCommitSequenceId(10L)
+        .build();
   }
 
   @Test

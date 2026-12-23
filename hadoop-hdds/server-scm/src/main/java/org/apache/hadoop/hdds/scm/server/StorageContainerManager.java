@@ -62,6 +62,7 @@ import org.apache.hadoop.hdds.annotation.InterfaceAudience;
 import org.apache.hadoop.hdds.conf.ConfigurationSource;
 import org.apache.hadoop.hdds.conf.OzoneConfiguration;
 import org.apache.hadoop.hdds.conf.ReconfigurationHandler;
+import org.apache.hadoop.hdds.conf.StorageUnit;
 import org.apache.hadoop.hdds.conf.TracingReconfigurationCallback;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos.NodeState;
@@ -90,6 +91,14 @@ import org.apache.hadoop.hdds.scm.container.ContainerReportHandler;
 import org.apache.hadoop.hdds.scm.container.IncrementalContainerReportHandler;
 import org.apache.hadoop.hdds.scm.container.balancer.ContainerBalancer;
 import org.apache.hadoop.hdds.scm.container.balancer.MoveManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRCommandSink;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRMetrics;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRPlacementPolicy;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRProgressReportHandler;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationConfig;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRStateManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRStateManagerImpl;
 import org.apache.hadoop.hdds.scm.container.export.ContainerExportManager;
 import org.apache.hadoop.hdds.scm.container.placement.algorithms.ContainerPlacementPolicyFactory;
 import org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementMetrics;
@@ -101,6 +110,9 @@ import org.apache.hadoop.hdds.scm.container.replication.ContainerReplicaPendingO
 import org.apache.hadoop.hdds.scm.container.replication.DatanodeCommandCountUpdatedHandler;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManager;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManagerEventHandler;
+import org.apache.hadoop.hdds.scm.dc.DataCenterAutoShadowConfig;
+import org.apache.hadoop.hdds.scm.dc.DataCenterAutoShadowMonitor;
+import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException.ResultCodes;
@@ -120,8 +132,10 @@ import org.apache.hadoop.hdds.scm.ha.SCMServiceException;
 import org.apache.hadoop.hdds.scm.ha.SCMServiceManager;
 import org.apache.hadoop.hdds.scm.ha.SCMStateMachine;
 import org.apache.hadoop.hdds.scm.ha.SequenceIdGenerator;
+import org.apache.hadoop.hdds.scm.ha.SequenceIdType;
 import org.apache.hadoop.hdds.scm.ha.StatefulServiceStateManager;
 import org.apache.hadoop.hdds.scm.ha.StatefulServiceStateManagerImpl;
+import org.apache.hadoop.hdds.scm.metadata.SCMDBDefinition;
 import org.apache.hadoop.hdds.scm.metadata.SCMMetadataStore;
 import org.apache.hadoop.hdds.scm.metadata.SCMMetadataStoreImpl;
 import org.apache.hadoop.hdds.scm.net.NetworkTopology;
@@ -178,6 +192,7 @@ import org.apache.hadoop.hdds.utils.HddsVersionInfo;
 import org.apache.hadoop.hdds.utils.IOUtils;
 import org.apache.hadoop.hdds.utils.LegacyHadoopConfigurationSource;
 import org.apache.hadoop.hdds.utils.NettyMetrics;
+import org.apache.hadoop.hdds.utils.db.DBStore;
 import org.apache.hadoop.ipc_.RPC;
 import org.apache.hadoop.metrics2.MetricsSystem;
 import org.apache.hadoop.metrics2.util.MBeans;
@@ -306,6 +321,9 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
   private final String threadNamePrefix;
 
   private final ContainerBalancer containerBalancer;
+  private DataCenterManager dataCenterManager;
+  private DataCenterAutoShadowMonitor dataCenterAutoShadowMonitor;
+  private SCMDRReplicationManager scmDRReplicationManager;
   // MoveManager is used by ContainerBalancer to schedule container moves
   private final MoveManager moveManager;
   private final ContainerExportManager containerExportManager;
@@ -470,7 +488,7 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
 
     initializeEventHandlers();
 
-    moveManager = new MoveManager(replicationManager, containerManager);
+    moveManager = new MoveManager(replicationManager, containerManager, scmDRReplicationManager);
     containerReplicaPendingOps.registerSubscriber(moveManager);
     if (scmNodeManager instanceof ContainerReplicaPendingOpsSubscriber) {
       containerReplicaPendingOps.registerSubscriber(
@@ -521,11 +539,11 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
 
     ContainerReportHandler containerReportHandler =
         new ContainerReportHandler(scmNodeManager, containerManager,
-            scmContext, configuration);
+            scmContext, configuration, scmDRReplicationManager);
 
     IncrementalContainerReportHandler incrementalContainerReportHandler =
         new IncrementalContainerReportHandler(
-            scmNodeManager, containerManager, scmContext);
+            scmNodeManager, containerManager, scmContext, scmDRReplicationManager);
     PipelineActionHandler pipelineActionHandler =
         new PipelineActionHandler(pipelineManager, scmContext);
 
@@ -596,11 +614,16 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
     eventQueue.addHandler(SCMEvents.NODE_ADDRESS_UPDATE,
             nodeAddressUpdateHandler);
     eventQueue.addHandler(SCMEvents.STALE_NODE, staleNodeHandler);
+    eventQueue.addHandler(SCMEvents.STALE_NODE, dataCenterAutoShadowMonitor);
     eventQueue.addHandler(SCMEvents.UNHEALTHY_TO_HEALTHY_NODE, unhealthyToHealthyNodeHandler);
     eventQueue.addHandler(SCMEvents.DEAD_NODE, deadNodeHandler);
+    eventQueue.addHandler(SCMEvents.DEAD_NODE, dataCenterAutoShadowMonitor);
     eventQueue.addHandler(SCMEvents.START_ADMIN_ON_NODE,
         datanodeStartAdminHandler);
+    eventQueue.addHandler(SCMEvents.START_ADMIN_ON_NODE, dataCenterAutoShadowMonitor);
     eventQueue.addHandler(SCMEvents.CMD_STATUS_REPORT, cmdStatusReportHandler);
+    eventQueue.addHandler(SCMEvents.DR_CONTAINER_REPLICATION_REPORT,
+        new SCMDRProgressReportHandler(scmDRReplicationManager));
     eventQueue.addHandler(SCMEvents.DELETE_BLOCK_STATUS,
         (DeletedBlockLogImpl) scmBlockManager.getDeletedBlockLog());
     eventQueue.addHandler(SCMEvents.PIPELINE_ACTIONS, pipelineActionHandler);
@@ -748,13 +771,24 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
       scmNodeManager = nodeManager;
     }
 
+    statefulServiceStateManager = StatefulServiceStateManagerImpl.newBuilder()
+        .setStatefulServiceConfig(
+            scmMetadataStore.getStatefulServiceConfigTable())
+        .setSCMDBTransactionBuffer(scmHAManager.getDBTransactionBuffer())
+        .setRatisServer(scmHAManager.getRatisServer())
+        .build();
+    dataCenterManager = new DataCenterManager(this);
+    DataCenterAutoShadowConfig dataCenterAutoShadowConfig = conf.getObject(DataCenterAutoShadowConfig.class);
+    reconfigurationHandler.register(dataCenterAutoShadowConfig);
+    dataCenterAutoShadowMonitor = new DataCenterAutoShadowMonitor(this, dataCenterManager, dataCenterAutoShadowConfig);
+
     placementMetrics = SCMContainerPlacementMetrics.create();
     containerPlacementPolicy =
         ContainerPlacementPolicyFactory.getPolicy(conf, scmNodeManager,
-            clusterMap, true, placementMetrics);
+            dataCenterManager, clusterMap, true, placementMetrics);
 
     PlacementPolicy ecContainerPlacementPolicy = ContainerPlacementPolicyFactory.getECPolicy(
-        conf, scmNodeManager, clusterMap, true, placementMetrics);
+        conf, scmNodeManager, dataCenterManager, clusterMap, true, placementMetrics);
 
     placementPolicyValidateProxy = new PlacementPolicyValidateProxy(
         containerPlacementPolicy, ecContainerPlacementPolicy);
@@ -767,6 +801,7 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
               conf,
               scmHAManager,
               scmNodeManager,
+              dataCenterManager,
               scmMetadataStore.getPipelineTable(),
               eventQueue,
               scmContext,
@@ -813,11 +848,13 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
           containerReplicaPendingOps);
     }
 
+    initializeDRReplicationManager(conf, containerPlacementPolicy);
+
     ScmConfig scmConfig = conf.getObject(ScmConfig.class);
     pipelineChoosePolicy = PipelineChoosePolicyFactory
-        .getPolicy(scmNodeManager, scmConfig, false);
+        .getPolicy(scmNodeManager, scmConfig, conf, false);
     ecPipelineChoosePolicy = PipelineChoosePolicyFactory
-        .getPolicy(scmNodeManager, scmConfig, true);
+        .getPolicy(scmNodeManager, scmConfig, conf, true);
     if (configurator.getWritableContainerFactory() != null) {
       writableContainerFactory = configurator.getWritableContainerFactory();
     } else {
@@ -841,7 +878,8 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
           scmContext,
           scmNodeManager,
           systemClock,
-          containerReplicaPendingOps);
+          containerReplicaPendingOps,
+          scmDRReplicationManager);
       reconfigurationHandler.register(rmConf);
     }
     serviceManager.register(replicationManager);
@@ -856,14 +894,36 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
     }
 
     scmDecommissionManager = new NodeDecommissionManager(conf, scmNodeManager, containerManager,
-        scmContext, eventQueue, replicationManager);
+        scmContext, eventQueue, replicationManager, scmDRReplicationManager);
+  }
 
-    statefulServiceStateManager = StatefulServiceStateManagerImpl.newBuilder()
-        .setStatefulServiceConfig(
-            scmMetadataStore.getStatefulServiceConfigTable())
+  private void initializeDRReplicationManager(OzoneConfiguration conf, PlacementPolicy placementPolicy)
+      throws IOException {
+    final SCMDRReplicationConfig drReplicationConfig = conf.getObject(SCMDRReplicationConfig.class);
+    reconfigurationHandler.register(drReplicationConfig);
+    final DBStore store = scmMetadataStore.getStore();
+    final SCMDRStateManager drStateManager = SCMDRStateManagerImpl.newBuilder()
+        .setAssignmentTable(SCMDBDefinition.DR_ASSIGNMENTS.getTable(store))
+        .setProgressTable(SCMDBDefinition.DR_PROGRESS.getTable(store))
+        .setStaleReplicaCleanupTable(SCMDBDefinition.DR_STALE_REPLICA_CLEANUPS.getTable(store))
         .setSCMDBTransactionBuffer(scmHAManager.getDBTransactionBuffer())
         .setRatisServer(scmHAManager.getRatisServer())
         .build();
+    scmDRReplicationManager = new SCMDRReplicationManager(
+        drReplicationConfig,
+        new SCMDRPlacementPolicy(dataCenterManager, placementPolicy, clusterMap),
+        // ReplicationManager is created after the DR replication manager.
+        new SCMDRCommandSink(eventQueue, scmContext, () -> replicationManager),
+        SCMDRMetrics.create(getScmId()),
+        drStateManager,
+        () -> sequenceIdGen.getNextId(SequenceIdType.DrAssignmentEpoch),
+        scmContext, systemClock,
+        scmNodeManager, containerManager, containerReplicaPendingOps,
+        (long) conf.getStorageSize(ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE,
+            ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE_DEFAULT, StorageUnit.BYTES),
+        statefulServiceStateManager);
+    scmDRReplicationManager.start();
+    serviceManager.register(scmDRReplicationManager);
   }
 
   /**
@@ -1634,6 +1694,7 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
    * Stop service.
    */
   @Override
+  @SuppressWarnings("checkstyle:MethodLength")
   public void stop() {
     if (isStopped.getAndSet(true)) {
       LOG.info("Storage Container Manager is not running.");
@@ -1711,6 +1772,10 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
       rootCARotationManager.stop();
     }
 
+    if (dataCenterAutoShadowMonitor != null) {
+      dataCenterAutoShadowMonitor.shutdown();
+    }
+
     try {
       LOG.info("Stopping Block Manager Service.");
       scmBlockManager.stop();
@@ -1762,6 +1827,7 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
 
     scmSafeModeManager.stop();
     serviceManager.stop();
+    SCMDRMetrics.unRegister(getScmId());
     try {
       leaseManager.shutdown();
     } catch (LeaseManagerNotRunningException ex) {
@@ -1934,6 +2000,15 @@ public final class StorageContainerManager extends ServiceRuntimeInfoImpl
   @Override
   public ContainerBalancer getContainerBalancer() {
     return containerBalancer;
+  }
+
+  @Override
+  public DataCenterManager getDataCenterManager() {
+    return dataCenterManager;
+  }
+
+  public SCMDRReplicationManager getScmDRReplicationManager() {
+    return scmDRReplicationManager;
   }
 
   public MoveManager getMoveManager() {

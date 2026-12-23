@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.util.Collections;
 import org.apache.hadoop.hdds.client.DefaultReplicationConfig;
 import org.apache.hadoop.hdds.client.ECReplicationConfig;
@@ -30,6 +31,7 @@ import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.client.ReplicationType;
 import org.apache.hadoop.hdds.protocol.StorageType;
 import org.apache.hadoop.ozone.OzoneAcl;
+import org.apache.hadoop.ozone.OzoneConsts;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos;
 import org.apache.hadoop.ozone.security.acl.IAccessAuthorizer;
 import org.apache.hadoop.util.Time;
@@ -39,6 +41,27 @@ import org.junit.jupiter.api.Test;
  * Test BucketInfo.
  */
 public class TestOmBucketInfo {
+
+  @Test
+  public void drOverridePreservesPresenceAcrossSerializationAndCopies() throws IOException {
+    for (Boolean enabled : new Boolean[]{null, false, true}) {
+      OmBucketInfo bucket = OmBucketInfo.newBuilder()
+          .setBucketName("bucket").setVolumeName("volume").setDrEnabled(enabled).build();
+      OmBucketInfo restored = OmBucketInfo.getFromProtobuf(bucket.getProtobuf());
+      OmBucketInfo persisted = OmBucketInfo.getCodec().fromPersistedFormat(
+          OmBucketInfo.getCodec().toPersistedFormat(bucket));
+      assertEquals(String.valueOf(enabled), bucket.toAuditMap().get(OzoneConsts.DR_ENABLED));
+      for (OmBucketInfo copy : new OmBucketInfo[]{restored, persisted, restored.copyObject(),
+          restored.toBuilder().build()}) {
+        OzoneManagerProtocolProtos.BucketInfo protobuf = copy.getProtobuf();
+        assertEquals(enabled, copy.getDrEnabled());
+        assertEquals(enabled != null, protobuf.hasDrEnabled());
+        if (enabled != null) {
+          assertEquals(enabled, protobuf.getDrEnabled());
+        }
+      }
+    }
+  }
 
   @Test
   public void protobufConversion() {

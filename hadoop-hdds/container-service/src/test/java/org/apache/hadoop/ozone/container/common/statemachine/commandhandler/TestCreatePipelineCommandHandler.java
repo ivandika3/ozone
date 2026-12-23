@@ -17,8 +17,10 @@
 
 package org.apache.hadoop.ozone.container.common.statemachine.commandhandler;
 
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -111,8 +113,9 @@ public class TestCreatePipelineCommandHandler {
     List<Integer> priorityList =
         new ArrayList<>(Collections.nCopies(datanodes.size(), 0));
 
+    verify(writeChanel, never()).registerPipelineDrEnabled(any(), anyBoolean());
     verify(writeChanel, times(1))
-        .addGroup(pipelineID, type, datanodes, priorityList);
+        .addGroup(pipelineID, type, datanodes, priorityList, false);
 
     verify(raftClientGroupManager, times(numPeerAdds))
         .add(any(RaftGroup.class));
@@ -138,9 +141,9 @@ public class TestCreatePipelineCommandHandler {
     commandHandler.handle(command, ozoneContainer, stateContext,
         connectionManager);
 
-    verify(writeChanel, times(0))
-        .addGroup(pipelineID, HddsProtos.ReplicationType.RATIS, datanodes,
-            Collections.nCopies(datanodes.size(), 0));
+    verify(writeChanel, never())
+        .addGroup(any(), any(), any(), any(), anyBoolean());
+    verify(writeChanel, times(1)).registerPipelineDrEnabled(pipelineID, false);
 
     verify(raftClientGroupManager, times(0))
         .add(any(RaftGroup.class));

@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.ozone.container.common.statemachine;
 
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import java.io.Closeable;
@@ -41,6 +42,7 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.NodeReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.PipelineReportsProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto;
+import org.apache.hadoop.hdds.security.SecurityConfig;
 import org.apache.hadoop.hdds.security.symmetric.SecretKeyClient;
 import org.apache.hadoop.hdds.security.x509.certificate.client.CertificateClient;
 import org.apache.hadoop.hdds.utils.HddsServerUtil;
@@ -66,6 +68,15 @@ import org.apache.hadoop.ozone.container.common.statemachine.commandhandler.Refr
 import org.apache.hadoop.ozone.container.common.statemachine.commandhandler.ReplicateContainerCommandHandler;
 import org.apache.hadoop.ozone.container.common.statemachine.commandhandler.SetNodeOperationalStateCommandHandler;
 import org.apache.hadoop.ozone.container.common.volume.VolumeChoosingPolicyFactory;
+import org.apache.hadoop.ozone.container.dr.ContainerDRMetrics;
+import org.apache.hadoop.ozone.container.dr.ContainerDRReplicationConfig;
+import org.apache.hadoop.ozone.container.dr.ContainerDRTargetTaskRegistry;
+import org.apache.hadoop.ozone.container.dr.DRCleanupSourceDeltasCommandHandler;
+import org.apache.hadoop.ozone.container.dr.DRCleanupStaleTargetContainerCommandHandler;
+import org.apache.hadoop.ozone.container.dr.DRContainerChecksumCalculator;
+import org.apache.hadoop.ozone.container.dr.DRPromoteTargetContainerCommandHandler;
+import org.apache.hadoop.ozone.container.dr.DRStartTargetContainerReplicationCommandHandler;
+import org.apache.hadoop.ozone.container.dr.DRValidateTargetContainerCommandHandler;
 import org.apache.hadoop.ozone.container.ec.reconstruction.ECReconstructionCoordinator;
 import org.apache.hadoop.ozone.container.ec.reconstruction.ECReconstructionMetrics;
 import org.apache.hadoop.ozone.container.ozoneimpl.OzoneContainer;
@@ -94,6 +105,20 @@ public class DatanodeStateMachine implements Closeable {
   private final ExecutorService executorService;
   private final ExecutorService closePipelineCommandExecutorService;
   private final ExecutorService createPipelineCommandExecutorService;
+  /**
+   * Shared by DR target cleanup, fallback, and promotion so all blocking target
+   * container lifecycle work uses one bounded thread pool and queue.
+   * Per-container exclusion is enforced separately by
+   * {@link ContainerDRTargetTaskRegistry} before commands enter this executor.
+   */
+  private final ExecutorService drTargetContainerExecutorService;
+  /**
+   * DR source delta cleanup uses a separate single thread because its RocksDB
+   * iteration is independent of target handoff and must not delay target
+   * cleanup, fallback, or promotion.
+   */
+  private final ExecutorService drSourceCleanupExecutorService;
+  private final ExecutorService drValidationExecutorService;
   private final ConfigurationSource conf;
   private final SCMConnectionManager connectionManager;
   private final ECReconstructionCoordinator ecReconstructionCoordinator;
@@ -183,6 +208,8 @@ public class DatanodeStateMachine implements Closeable {
     } finally {
       constructionLock.writeLock().unlock();
     }
+    final ContainerDRReplicationConfig containerDRConfig = container.getContainerDRReplicationConfig();
+    reconfigurationHandler.register(containerDRConfig);
     nextHB = new AtomicLong(Time.monotonicNow());
 
     ContainerReplicator pushReplicator = new PushReplicator(conf,
@@ -245,6 +272,22 @@ public class DatanodeStateMachine implements Closeable {
         new LinkedBlockingQueue<>(dnConf.getCommandQueueLimit()),
         createPipelineThreadFactory);
 
+    final ContainerDRMetrics containerDRMetrics = ContainerDRMetrics.create();
+    final ContainerDRTargetTaskRegistry containerDRTaskRegistry = new ContainerDRTargetTaskRegistry(
+        containerDRConfig.getStaleCommandRetention(), Ticker.systemTicker());
+    drTargetContainerExecutorService = createDRTargetContainerExecutor(dnConf, threadNamePrefix);
+    drSourceCleanupExecutorService = createDRSourceCleanupExecutor(dnConf, threadNamePrefix);
+    drValidationExecutorService = createDRValidationExecutor(containerDRConfig, threadNamePrefix);
+    final DRStartTargetContainerReplicationCommandHandler drStartHandler =
+        new DRStartTargetContainerReplicationCommandHandler(conf, containerDRMetrics, certClient, threadNamePrefix,
+            containerDRTaskRegistry, containerDRConfig);
+    final String drStreamsLimitKey = "hdds.datanode.dr.replication.streams.limit";
+    reconfigurationHandler.register(drStreamsLimitKey, newValue -> {
+      containerDRConfig.reconfigureProperty(drStreamsLimitKey, newValue);
+      drStartHandler.reconfigureMaxStreams(containerDRConfig.getMaxStreams());
+      return newValue;
+    });
+
     // When we add new handlers just adding a new handler here should do the
     // trick.
     CommandDispatcher.Builder dispatcherBuilder = CommandDispatcher.newBuilder()
@@ -254,6 +297,24 @@ public class DatanodeStateMachine implements Closeable {
         .addHandler(new DeleteBlocksCommandHandler(getContainer(),
             conf, dnConf, threadNamePrefix))
         .addHandler(new ReplicateContainerCommandHandler(supervisor, pushReplicatorWithMetrics))
+        .addHandler(drStartHandler)
+        .addHandler(new DRCleanupSourceDeltasCommandHandler(
+            drSourceCleanupExecutorService, dnConf.getCommandQueueLimit()))
+        .addHandler(new DRCleanupStaleTargetContainerCommandHandler(
+            containerDRTaskRegistry, containerDRConfig.getCleanupTaskTimeout(),
+            containerDRMetrics, drTargetContainerExecutorService,
+            dnConf.getCommandQueueLimit()))
+        .addHandler(new DRPromoteTargetContainerCommandHandler(
+            containerDRTaskRegistry, containerDRConfig.getCleanupTaskTimeout(),
+            drTargetContainerExecutorService, dnConf.getCommandQueueLimit()))
+        .addHandler(new DRValidateTargetContainerCommandHandler(
+            containerDRTaskRegistry, containerDRConfig.getCleanupTaskTimeout(),
+            DRValidateTargetContainerCommandHandler.createSourceChecksumProvider(
+                new SecurityConfig(conf), certClient, containerDRConfig.getValidationTimeout()),
+            DRValidateTargetContainerCommandHandler.createTargetChecksumProvider(
+                new DRContainerChecksumCalculator(conf)),
+            drValidationExecutorService,
+            containerDRConfig.getValidationQueueLimit()))
         .addHandler(reconstructECContainersCommandHandler)
         .addHandler(new DeleteContainerCommandHandler(
             dnConf.getContainerDeleteThreads(), clock,
@@ -293,6 +354,37 @@ public class DatanodeStateMachine implements Closeable {
 
     queueMetrics = DatanodeQueueMetrics.create(this);
     nettyMetrics = NettyMetrics.create();
+  }
+
+  private static ExecutorService createDRTargetContainerExecutor(
+      DatanodeConfiguration dnConf, String threadNamePrefix) {
+    return new ThreadPoolExecutor(
+        dnConf.getContainerDeleteThreads(), dnConf.getContainerDeleteThreads(),
+        0L, TimeUnit.MILLISECONDS,
+        new LinkedBlockingQueue<>(dnConf.getCommandQueueLimit()),
+        new ThreadFactoryBuilder()
+            .setNameFormat(threadNamePrefix + "DRTargetContainerThread-%d")
+            .build());
+  }
+
+  private static ExecutorService createDRSourceCleanupExecutor(
+      DatanodeConfiguration dnConf, String threadNamePrefix) {
+    return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        new LinkedBlockingQueue<>(dnConf.getCommandQueueLimit()),
+        new ThreadFactoryBuilder()
+            .setNameFormat(threadNamePrefix + "DRSourceCleanupThread-%d")
+            .build());
+  }
+
+  private static ExecutorService createDRValidationExecutor(
+      ContainerDRReplicationConfig config, String threadNamePrefix) {
+    return new ThreadPoolExecutor(
+        config.getValidationThreads(), config.getValidationThreads(),
+        0L, TimeUnit.MILLISECONDS,
+        new LinkedBlockingQueue<>(config.getValidationQueueLimit()),
+        new ThreadFactoryBuilder()
+            .setNameFormat(threadNamePrefix + "DRValidationThread-%d")
+            .build());
   }
 
   @VisibleForTesting
@@ -473,6 +565,9 @@ public class DatanodeStateMachine implements Closeable {
     if (commandDispatcher != null) {
       commandDispatcher.stop();
     }
+    executorServiceShutdownGraceful(drTargetContainerExecutorService);
+    executorServiceShutdownGraceful(drSourceCleanupExecutorService);
+    executorServiceShutdownGraceful(drValidationExecutorService);
 
     if (queueMetrics != null) {
       DatanodeQueueMetrics.unRegister();
@@ -481,6 +576,8 @@ public class DatanodeStateMachine implements Closeable {
     if (nettyMetrics != null) {
       nettyMetrics.unregister();
     }
+
+    ContainerDRMetrics.unRegister();
   }
 
   private void executorServiceShutdownGraceful(ExecutorService executor) {

@@ -54,7 +54,7 @@ import org.slf4j.LoggerFactory;
  * recommend to use this if the network topology has more layers.
  * <p>
  */
-public final class SCMContainerPlacementRackScatter
+public class SCMContainerPlacementRackScatter
     extends SCMCommonPlacementPolicy {
   @VisibleForTesting
   private static final Logger LOG =
@@ -102,7 +102,7 @@ public final class SCMContainerPlacementRackScatter
   }
 
   @SuppressWarnings("checkstyle:parameternumber")
-  private Set<DatanodeDetails> chooseNodesFromRacks(List<Node> racks,
+  protected Set<DatanodeDetails> chooseNodesFromRacks(List<Node> racks,
       List<Node> unavailableNodes,
       List<DatanodeDetails> mutableFavoredNodes,
       int nodesRequired, long metadataSizeRequired, long dataSizeRequired,
@@ -566,7 +566,7 @@ public final class SCMContainerPlacementRackScatter
    * @return racks that are present in the specified racks, excluding racks
    * that are present in the specified usedRacks
    */
-  private List<Node> sortRackWithExcludedNodes(List<Node> racks,
+  protected List<Node> sortRackWithExcludedNodes(List<Node> racks,
           List<DatanodeDetails> excludedNodes, Map<Node, Integer> usedRacks) {
     if ((excludedNodes == null || excludedNodes.isEmpty())
             && usedRacks.isEmpty()) {
@@ -591,7 +591,15 @@ public final class SCMContainerPlacementRackScatter
     return result;
   }
 
-  private List<Node> getAllRacks() {
+  protected NetworkTopology getNetworkTopology() {
+    return networkTopology;
+  }
+
+  protected SCMContainerPlacementMetrics getMetrics() {
+    return metrics;
+  }
+
+  protected List<Node> getAllRacks() {
     int rackLevel = networkTopology.getMaxLevel() - 1;
     List<Node> racks = networkTopology.getNodes(rackLevel);
     Collections.shuffle(racks);

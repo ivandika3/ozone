@@ -149,6 +149,7 @@ enum Status {
   CONTAINER_ALREADY_CLOSED = 45;
   CONTAINER_ALREADY_CLOSING = 46;
   UNSUPPORTED_OPERATION = 47;
+  DATA_CENTER_MANAGER_NOT_READY = 48;
 }
 
 /**
@@ -167,6 +168,10 @@ message AllocateScmBlockRequestProto {
 
   optional string client = 9;
 
+  optional CallerContextProto callerContext = 100;
+  // Whether the client prefers a DR-enabled container. SCM honours it only
+  // when cluster DR is enabled and the replication is RATIS/THREE.
+  optional bool drEnabled = 1002 [default = false];
 }
 
 /**

@@ -39,6 +39,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 import org.apache.hadoop.hdds.HddsConfigKeys;
 import org.apache.hadoop.hdds.HddsUtils;
 import org.apache.hadoop.hdds.client.BlockID;
@@ -476,10 +477,11 @@ public class XceiverClientGrpc extends XceiverClientSpi {
 
   List<DatanodeDetails> sortDatanodes(DatanodeBlockID blockID, ContainerProtos.Type cmdType) throws IOException {
     List<DatanodeDetails> datanodeList = null;
+    boolean hasCachedDN = false;
 
     if (blockID != null) {
       if (cmdType != ContainerProtos.Type.ReadChunk) {
-        datanodeList = pipeline.getNodes();
+        datanodeList = getNodesWithDRFallback();
         int getBlockDNLeaderIndex = datanodeList.indexOf(pipeline.getLeaderNode());
         if (getBlockDNLeaderIndex > 0) {
           // Pull the leader DN to the top of the DN list
@@ -489,7 +491,8 @@ public class XceiverClientGrpc extends XceiverClientSpi {
       // Check if the DN to which the GetBlock command was sent has been cached.
       DatanodeDetails cachedDN = getBlockDNcache.get(toCacheKey(blockID));
       if (cachedDN != null && !topologyAwareRead) {
-        datanodeList = pipeline.getNodes();
+        datanodeList = getNodesWithDRFallback();
+        hasCachedDN = true;
         int getBlockDNCacheIndex = datanodeList.indexOf(cachedDN);
         if (getBlockDNCacheIndex > 0) {
           // Pull the Cached DN to the top of the DN list
@@ -499,20 +502,33 @@ public class XceiverClientGrpc extends XceiverClientSpi {
     }
     if (datanodeList == null) {
       if (topologyAwareRead) {
-        datanodeList = pipeline.getNodesInOrder();
+        datanodeList = pipeline.hasDRReplicas() ? pipeline.getNodesInOrderWithDRFallback() : pipeline.getNodesInOrder();
       } else {
         datanodeList = pipeline.getNodes();
         // Shuffle datanode list so that clients do not read in the same order
         // every time.
         Collections.shuffle(datanodeList);
+        // DR replicas are only read when the source datanodes are not available.
+        datanodeList.addAll(pipeline.getDRNodes());
       }
     }
 
     boolean allInService = datanodeList.stream()
         .allMatch(dn -> dn.getPersistedOpState() == NodeOperationalState.IN_SERVICE);
-    if (!allInService) {
-      datanodeList = sortDatanodeByOperationalState(datanodeList);
+    // For DR, the cached DN may be the DR replica after the source replicas failed.
+    // Re-sorting would move it behind the source datanodes again, causing avoidable retries or failures.
+    if (!allInService && !(hasCachedDN && pipeline.hasDRReplicas())) {
+      datanodeList = sortDatanodeByOperationalState(datanodeList, pipeline);
     }
+    return datanodeList;
+  }
+
+  /**
+   * Returns the pipeline datanodes followed by the DR replica datanodes, if any.
+   */
+  private List<DatanodeDetails> getNodesWithDRFallback() {
+    List<DatanodeDetails> datanodeList = pipeline.getNodes();
+    datanodeList.addAll(pipeline.getDRNodes());
     return datanodeList;
   }
 
@@ -794,6 +810,25 @@ public class XceiverClientGrpc extends XceiverClientSpi {
   @Override
   public void completeStreamRead() {
     streamSemaphore.release();
+  }
+
+  /**
+   * Sorts by operational state, keeping the DR replica datanodes after the source datanodes.
+   */
+  private static List<DatanodeDetails> sortDatanodeByOperationalState(
+      List<DatanodeDetails> datanodeList, Pipeline pipeline) {
+    if (!pipeline.hasDRReplicas()) {
+      return sortDatanodeByOperationalState(datanodeList);
+    }
+    List<DatanodeDetails> sourceDatanodes = datanodeList.stream()
+        .filter(dn -> !pipeline.isDRReplica(dn))
+        .collect(Collectors.toList());
+    List<DatanodeDetails> drDatanodes = datanodeList.stream()
+        .filter(pipeline::isDRReplica)
+        .collect(Collectors.toList());
+    List<DatanodeDetails> sortedDatanodes = sortDatanodeByOperationalState(sourceDatanodes);
+    sortedDatanodes.addAll(sortDatanodeByOperationalState(drDatanodes));
+    return sortedDatanodes;
   }
 
   private static List<DatanodeDetails> sortDatanodeByOperationalState(

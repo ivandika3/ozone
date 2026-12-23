@@ -400,7 +400,6 @@ public class KeyValueHandler extends Handler {
     }
   }
 
-  @VisibleForTesting
   public ChunkManager getChunkManager() {
     return this.chunkManager;
   }
@@ -505,6 +504,12 @@ public class KeyValueHandler extends Handler {
     State state = request.getCreateContainer().getState();
     if (state != null) {
       newContainerData.setState(state);
+    }
+    newContainerData.setDrEnabled(request.getCreateContainer().getDrEnabled());
+    // Mark container as DR replica
+    if (request.getCreateContainer().hasDrReplica() && request.getCreateContainer().hasDrAssignmentEpoch()) {
+      newContainerData.setDrReplica(request.getCreateContainer().getDrReplica());
+      newContainerData.setDrAssignmentEpoch(request.getCreateContainer().getDrAssignmentEpoch());
     }
 
     // TODO: Add support to add metadataList to ContainerData. Add metadata

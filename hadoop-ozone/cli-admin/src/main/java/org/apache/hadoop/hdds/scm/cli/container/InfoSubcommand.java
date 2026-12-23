@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.hdds.scm.cli.container;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -166,6 +167,7 @@ public class InfoSubcommand extends ScmSubcommand {
       }
       System.out.printf("Container State: %s%n", container.getContainerInfo().getState());
       System.out.printf("SequenceId: %s%n", container.getContainerInfo().getSequenceId());
+      System.out.printf("DR enabled: %s%n", container.getContainerInfo().isDrEnabled());
       
       // Print pipeline of an existing container.
       String machinesStr = container.getPipeline().getNodes().stream().map(
@@ -265,11 +267,12 @@ public class InfoSubcommand extends ScmSubcommand {
     }
   }
 
-  // All Pipeline information except the ones dependent on datanodes
+  // All pipeline information except unavailable source datanodes.
   private static final class PipelineWithoutDatanodes {
     private final PipelineID id;
     private final ReplicationConfig replicationConfig;
     private final Pipeline.PipelineState state;
+    private final List<DatanodeDetails> drNodes;
     private Instant creationTimestamp;
     private Map<DatanodeDetails, Long> nodeStatus;
 
@@ -277,6 +280,7 @@ public class InfoSubcommand extends ScmSubcommand {
       this.id = pipeline.getId();
       this.replicationConfig = pipeline.getReplicationConfig();
       this.state = pipeline.getPipelineState();
+      this.drNodes = pipeline.getDRNodes();
       this.creationTimestamp = pipeline.getCreationTimestamp();
       this.nodeStatus = new HashMap<>(); // All DNs down
     }
@@ -299,6 +303,11 @@ public class InfoSubcommand extends ScmSubcommand {
 
     public HddsProtos.ReplicationType getType() {
       return replicationConfig.getReplicationType();
+    }
+
+    @JsonProperty("drNodes")
+    public List<DatanodeDetails> getDRNodes() {
+      return drNodes;
     }
 
     public boolean isEmpty() {

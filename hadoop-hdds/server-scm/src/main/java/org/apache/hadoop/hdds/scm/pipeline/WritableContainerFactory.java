@@ -22,11 +22,13 @@ import static org.apache.hadoop.hdds.scm.ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE;
 import static org.apache.hadoop.hdds.scm.ScmConfigKeys.OZONE_SCM_CONTAINER_SIZE_DEFAULT;
 
 import java.io.IOException;
+import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ECReplicationConfig;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.conf.ConfigurationSource;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationUtils;
 import org.apache.hadoop.hdds.scm.pipeline.WritableECContainerProvider.WritableECContainerProviderConfig;
 import org.apache.hadoop.hdds.scm.server.StorageContainerManager;
 
@@ -45,7 +47,8 @@ public class WritableContainerFactory {
 
     this.ratisProvider = new WritableRatisContainerProvider(
         scm.getPipelineManager(),
-        scm.getContainerManager(), scm.getPipelineChoosePolicy());
+        scm.getContainerManager(), scm.getPipelineChoosePolicy(),
+        scm.getScmNodeManager(), scm.getClusterMap());
     this.standaloneProvider = ratisProvider;
 
     WritableECContainerProviderConfig ecProviderConfig =
@@ -64,15 +67,33 @@ public class WritableContainerFactory {
   public ContainerInfo getContainer(final long size,
       ReplicationConfig repConfig, String owner, ExcludeList excludeList)
       throws IOException {
+    return getContainer(size, repConfig, owner, excludeList, null);
+  }
+
+  public ContainerInfo getContainer(final long size,
+      ReplicationConfig repConfig, String owner, ExcludeList excludeList,
+      CallerContext callerContext)
+      throws IOException {
+    return getContainer(size, repConfig, owner, excludeList, callerContext, false);
+  }
+
+  /**
+   * Returns a container of the given effective DR eligibility,
+   * which the caller resolves against the SCM cluster DR flag.
+   * DR-enabled allocation requires RATIS/THREE.
+   */
+  public ContainerInfo getContainer(long size, ReplicationConfig repConfig, String owner, ExcludeList excludeList,
+      CallerContext callerContext, boolean drEnabled) throws IOException {
+    SCMDRReplicationUtils.validateReplicationConfig(repConfig, drEnabled);
     switch (repConfig.getReplicationType()) {
     case STAND_ALONE:
       return standaloneProvider
-          .getContainer(size, repConfig, owner, excludeList);
+          .getContainer(size, repConfig, owner, excludeList, callerContext, drEnabled);
     case RATIS:
-      return ratisProvider.getContainer(size, repConfig, owner, excludeList);
+      return ratisProvider.getContainer(size, repConfig, owner, excludeList, callerContext, drEnabled);
     case EC:
       return ecProvider.getContainer(size, (ECReplicationConfig)repConfig,
-          owner, excludeList);
+          owner, excludeList, callerContext, drEnabled);
     default:
       throw new IOException(repConfig.getReplicationType()
           + " is an invalid replication type");

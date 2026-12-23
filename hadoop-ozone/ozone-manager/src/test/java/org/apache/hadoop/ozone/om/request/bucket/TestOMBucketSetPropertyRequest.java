@@ -44,6 +44,7 @@ import org.apache.hadoop.ozone.om.request.OMRequestTestUtils;
 import org.apache.hadoop.ozone.om.response.OMClientResponse;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.BucketArgs;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DROption;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.OMRequest;
 import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.SetBucketPropertyRequest;
 import org.apache.ozone.test.GenericTestUtils.LogCapturer;
@@ -107,6 +108,31 @@ public class TestOMBucketSetPropertyRequest extends BucketRequestTests {
 
     assertEquals(OzoneManagerProtocolProtos.Status.OK,
         omClientResponse.getOMResponse().getStatus());
+  }
+
+  @Test
+  public void testDrOverrideUpdatesPreserveOmissionAndAllowReset() throws Exception {
+    String volumeName = UUID.randomUUID().toString();
+    String bucketName = UUID.randomUUID().toString();
+    OMRequestTestUtils.addVolumeAndBucketToDB(volumeName, bucketName, omMetadataManager);
+
+    DROption[] options = {DROption.DR_ENABLED, null, DROption.DR_DISABLED, DROption.DR_UNSET};
+    Boolean[] expected = {true, true, false, null};
+    for (int i = 0; i < options.length; i++) {
+      OMRequest omRequest = createSetBucketPropertyRequest(volumeName, bucketName, true, Long.MAX_VALUE);
+      if (options[i] != null) {
+        SetBucketPropertyRequest setBucketPropertyRequest = omRequest.getSetBucketPropertyRequest();
+        omRequest = omRequest.toBuilder().setSetBucketPropertyRequest(setBucketPropertyRequest.toBuilder()
+            .setBucketArgs(setBucketPropertyRequest.getBucketArgs().toBuilder().setDrOption(options[i]))).build();
+      }
+      OMClientResponse omClientResponse =
+          new OMBucketSetPropertyRequest(omRequest).validateAndUpdateCache(ozoneManager, i + 1);
+
+      assertEquals(OzoneManagerProtocolProtos.Status.OK, omClientResponse.getOMResponse().getStatus());
+      assertEquals(expected[i],
+          omMetadataManager.getBucketTable().get(omMetadataManager.getBucketKey(volumeName, bucketName))
+              .getDrEnabled());
+    }
   }
 
   @Test

@@ -17,6 +17,9 @@
 
 package org.apache.hadoop.ozone.container.common.impl;
 
+import static org.apache.hadoop.ozone.OzoneConsts.DR_ASSIGNMENT_EPOCH;
+import static org.apache.hadoop.ozone.OzoneConsts.DR_ENABLED;
+import static org.apache.hadoop.ozone.OzoneConsts.DR_REPLICA;
 import static org.apache.hadoop.ozone.container.common.impl.ContainerLayoutVersion.FILE_PER_CHUNK;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -180,6 +183,37 @@ public class TestContainerDataYaml {
     assertThat(content)
         .withFailMessage("ReplicaIndex shouldn't be persisted if zero")
         .doesNotContain("replicaIndex");
+    assertThat(content)
+        .withFailMessage("DR fields shouldn't be persisted if unset")
+        .doesNotContain(DR_ENABLED)
+        .doesNotContain(DR_REPLICA)
+        .doesNotContain(DR_ASSIGNMENT_EPOCH);
+  }
+
+  @ContainerLayoutTestInfo.ContainerTest
+  public void testCreateContainerFileWithDRFields(ContainerLayoutVersion layout) throws IOException {
+    setLayoutVersion(layout);
+    long containerID = testContainerID++;
+
+    File containerFile = createContainerFile(containerID, 0);
+    KeyValueContainerData kvData = (KeyValueContainerData) ContainerDataYaml.readContainerFile(containerFile);
+    String originalChecksum = kvData.getContainerFileChecksum();
+    kvData.setDrEnabled(true);
+    kvData.setDrReplica(true);
+    kvData.setDrAssignmentEpoch(7L);
+
+    ContainerDataYaml.createContainerFile(kvData, containerFile);
+
+    final String content = FileUtils.readFileToString(containerFile, Charset.defaultCharset());
+    assertThat(content).contains(DR_ENABLED, DR_REPLICA, DR_ASSIGNMENT_EPOCH);
+
+    kvData = (KeyValueContainerData) ContainerDataYaml.readContainerFile(containerFile);
+    // DR fields are excluded from the checksum, so that datanodes without DR support can still verify it.
+    ContainerUtils.verifyContainerFileChecksum(kvData, conf);
+    assertEquals(originalChecksum, kvData.getContainerFileChecksum());
+    assertTrue(kvData.isDrEnabled());
+    assertTrue(kvData.isDrReplica());
+    assertEquals(7L, kvData.getDrAssignmentEpoch());
   }
 
   @ContainerLayoutTestInfo.ContainerTest

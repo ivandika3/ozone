@@ -47,6 +47,7 @@ import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerManager;
 import org.apache.hadoop.hdds.scm.container.ContainerNotFoundException;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.replication.ContainerHealthResult;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManager;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
@@ -89,6 +90,8 @@ public class DeletedBlockLogImpl
   private final SCMContext scmContext;
   private final SequenceIdGenerator sequenceIdGen;
   private final ScmBlockDeletingServiceMetrics metrics;
+  /** Null if DR is not supported, e.g. in tests. */
+  private final SCMDRReplicationManager drReplicationManager;
   private SCMDeletedBlockTransactionStatusManager transactionStatusManager;
   private long scmCommandTimeoutMs = Duration.ofSeconds(300).toMillis();
 
@@ -114,6 +117,7 @@ public class DeletedBlockLogImpl
         .build();
     this.scmContext = scm.getScmContext();
     this.sequenceIdGen = scm.getSequenceIdGen();
+    this.drReplicationManager = scm.getScmDRReplicationManager();
     this.metrics = metrics;
     this.transactionStatusManager =
         new SCMDeletedBlockTransactionStatusManager(deletedBlockLogStateManager,
@@ -430,6 +434,11 @@ public class DeletedBlockLogImpl
               LOG.warn("Container: {} was deleted for the transaction: {}.", id, txn);
               txIDs.add(txn.getTxID());
               addTxToTxSizeMap(txn);
+            } else if (!container.isOpen() && drReplicationManager != null &&
+                drReplicationManager.shouldDeferBlockDeletion(container)) {
+              // A DR replica would skip the deletion, so defer it until the DR replica is promoted.
+              LOG.debug("Container: {} has an active DR assignment for the transaction: {}. Skipping it.", id, txn);
+              metrics.incrSkippedTransaction();
             } else if (!container.isOpen()) {
               Set<ContainerReplica> replicas = containerManager
                   .getContainerReplicas(

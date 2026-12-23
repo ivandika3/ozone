@@ -17,6 +17,7 @@
 
 package org.apache.hadoop.hdds.scm.container.balancer;
 
+import jakarta.annotation.Nullable;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -36,6 +37,7 @@ import org.apache.hadoop.hdds.scm.container.ContainerNotFoundException;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
 import org.apache.hadoop.hdds.scm.container.ContainerReplicaNotFoundException;
 import org.apache.hadoop.hdds.scm.container.common.helpers.MoveDataNodePair;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.replication.ContainerHealthResult;
 import org.apache.hadoop.hdds.scm.container.replication.ContainerReplicaOp;
 import org.apache.hadoop.hdds.scm.container.replication.ContainerReplicaOp.PendingOpType;
@@ -69,6 +71,7 @@ public final class MoveManager implements
 
   private final ReplicationManager replicationManager;
   private final ContainerManager containerManager;
+  private final SCMDRReplicationManager drReplicationManager;
   private final Clock clock;
 
   private final Map<ContainerID, MoveOperation> pendingMoves =
@@ -76,9 +79,20 @@ public final class MoveManager implements
 
   public MoveManager(final ReplicationManager replicationManager,
       final ContainerManager containerManager) {
+    this(replicationManager, containerManager, null);
+  }
+
+  public MoveManager(ReplicationManager replicationManager, ContainerManager containerManager,
+      @Nullable SCMDRReplicationManager drReplicationManager) {
     this.replicationManager = replicationManager;
     this.containerManager = containerManager;
+    this.drReplicationManager = drReplicationManager;
     this.clock = replicationManager.getClock();
+  }
+
+  /** @return false if the move would break an active DR assignment of the container. */
+  private boolean canMoveReplica(ContainerInfo containerInfo, DatanodeDetails source, DatanodeDetails target) {
+    return drReplicationManager == null || drReplicationManager.canMoveReplica(containerInfo, source, target);
   }
 
   /**
@@ -192,6 +206,10 @@ public final class MoveManager implements
       }
       if (srcReplica == null) {
         ret.complete(MoveResult.REPLICATION_FAIL_NOT_EXIST_IN_SOURCE);
+        return ret;
+      }
+      if (!canMoveReplica(containerInfo, src, tgt)) {
+        ret.complete(MoveResult.DELETE_FAIL_POLICY);
         return ret;
       }
 
@@ -421,7 +439,11 @@ public final class MoveManager implements
       if (futureHealthState == ContainerHealthResult.HealthState.HEALTHY ||
           (futureHealthState == ContainerHealthResult.HealthState.OVER_REPLICATED &&
            includeNonStandardContainers)) {
-        sendDeleteCommand(containerInfo, src, moveOp.getMoveStartTime());
+        if (canMoveReplica(containerInfo, src, tgt)) {
+          sendDeleteCommand(containerInfo, src, moveOp.getMoveStartTime());
+        } else {
+          completeMove(cid, MoveResult.DELETE_FAIL_POLICY);
+        }
       } else {
         LOG.info("Cannot remove source replica as the container health would " +
             "be {}", futureHealthState);

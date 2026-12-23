@@ -536,6 +536,15 @@ public interface NodeManager extends StorageContainerNodeProtocol,
   PendingContainerTracker getPendingContainerTracker();
 
   /**
+   * Resolves the network location of the given host.
+   * @param hostname hostname or IP address
+   * @return the network location, or null if it cannot be resolved
+   */
+  default String nodeResolve(String hostname) {
+    return null;
+  }
+
+  /**
    * Class to store the number finalized and healthy datanodes.
    */
   final class DatanodeFinalizationCounts {

@@ -92,4 +92,16 @@ public class ContainerPlacementStatusDefault
   public int actualPlacementCount() {
     return currentRacks;
   }
+
+  protected int getRequiredRacks() {
+    return requiredRacks;
+  }
+
+  protected int getCurrentRacks() {
+    return currentRacks;
+  }
+
+  protected int getTotalRacks() {
+    return totalRacks;
+  }
 }

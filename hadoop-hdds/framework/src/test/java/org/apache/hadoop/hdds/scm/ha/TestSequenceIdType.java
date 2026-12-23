@@ -40,13 +40,14 @@ public class TestSequenceIdType {
     assertEquals("containerId", SequenceIdType.containerId.name());
     assertEquals("CertificateId", SequenceIdType.CertificateId.name());
     assertEquals("rootCertificateId", SequenceIdType.rootCertificateId.name());
+    assertEquals("DrAssignmentEpoch", SequenceIdType.DrAssignmentEpoch.name());
   }
 
   @Test
   public void testIfNewEnumConstantGetsAdded() {
     Set<String> expectedNames = new HashSet<>(Arrays.asList(
         "localId", "delTxnId", "containerId",
-        "CertificateId", "rootCertificateId"));
+        "CertificateId", "rootCertificateId", "DrAssignmentEpoch"));
 
     Set<String> actualNames = new HashSet<>();
     for (SequenceIdType type : SequenceIdType.values()) {

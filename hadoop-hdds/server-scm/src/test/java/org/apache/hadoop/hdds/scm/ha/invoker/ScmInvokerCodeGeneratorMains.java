@@ -19,6 +19,7 @@ package org.apache.hadoop.hdds.scm.ha.invoker;
 
 import org.apache.hadoop.hdds.scm.block.DeletedBlockLogStateManager;
 import org.apache.hadoop.hdds.scm.container.ContainerStateManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRStateManager;
 import org.apache.hadoop.hdds.scm.ha.SequenceIdGenerator;
 import org.apache.hadoop.hdds.scm.ha.StatefulServiceStateManager;
 import org.apache.hadoop.hdds.scm.pipeline.PipelineStateManager;
@@ -78,6 +79,12 @@ class ScmInvokerCodeGeneratorMains {
     }
   }
 
+  static class GenerateSCMDRStateManager {
+    public static void main(String... args) {
+      ScmInvokerCodeGenerator.generate(SCMDRStateManager.class, true);
+    }
+  }
+
   static class GenerateCertificateStore {
     public static void main(String... args) {
       ScmInvokerCodeGenerator.generate(CertificateStore.class, true);
@@ -92,6 +99,7 @@ class ScmInvokerCodeGeneratorMains {
       GenerateFinalizationStateManager.main();
       GeneratePipelineStateManager.main();
       GenerateRootCARotationHandler.main();
+      GenerateSCMDRStateManager.main();
       GenerateSecretKeyState.main();
       GenerateSequenceIdGeneratorStateManager.main();
       GenerateStatefulServiceStateManager.main();

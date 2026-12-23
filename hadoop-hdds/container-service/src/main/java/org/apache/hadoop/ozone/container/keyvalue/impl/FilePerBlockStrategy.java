@@ -302,6 +302,12 @@ public class FilePerBlockStrategy implements ChunkManager {
   }
 
   @Override
+  public void abortWriteChunks(KeyValueContainer container,
+      BlockData blockData) throws IOException {
+    files.close(getChunkFile(container, blockData.getBlockID()));
+  }
+
+  @Override
   public void finalizeWriteChunk(KeyValueContainer container,
       BlockID blockId) throws IOException {
     synchronized (container) {

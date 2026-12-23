@@ -35,9 +35,15 @@ import org.apache.hadoop.hdds.protocol.datanode.proto.ContainerProtos.ReadContai
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos.DeletedBlocksTransactionSummary;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ContainerBalancerStatusInfoResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DecommissionScmResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainerIdExportStatusResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRAssignmentResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRReportResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ListDRAssignmentsResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SafeModeRuleStatusProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SetDRFeatureFlagResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.StartContainerBalancerResponseProto;
 import org.apache.hadoop.hdds.scm.DatanodeAdminError;
 import org.apache.hadoop.hdds.scm.ScmConfigKeys;
@@ -526,5 +532,37 @@ public class ContainerOperationClient implements ScmClient {
   @Override
   public GetContainerIdExportStatusResponseProto getContainerIdExportStatus(String jobId) throws IOException {
     return storageContainerLocationClient.getContainerIdExportStatus(jobId);
+  }
+
+  @Override
+  public DataCenterCommandResponseProto handleDataCenterCommand(
+      DataCenterCommandRequestProto requestProto) throws IOException {
+    return storageContainerLocationClient.handleDataCenterCommand(requestProto);
+  }
+
+  @Override
+  public GetDRReportResponseProto getDRReport(int topN, int staleReplicaLimit, int sampleLimit, String filter,
+      List<String> lifecycleStates) throws IOException {
+    return storageContainerLocationClient.getDRReport(topN, staleReplicaLimit, sampleLimit, filter, lifecycleStates);
+  }
+
+  @Override
+  public GetDRReportResponseProto getDRReport(long containerID) throws IOException {
+    return storageContainerLocationClient.getDRReport(containerID);
+  }
+
+  @Override
+  public GetDRAssignmentResponseProto getDRAssignment(long containerID) throws IOException {
+    return storageContainerLocationClient.getDRAssignment(containerID);
+  }
+
+  @Override
+  public ListDRAssignmentsResponseProto listDRAssignments(long startContainerID, int count) throws IOException {
+    return storageContainerLocationClient.listDRAssignments(startContainerID, count);
+  }
+
+  @Override
+  public SetDRFeatureFlagResponseProto setDRFeatureFlag(boolean enabled) throws IOException {
+    return storageContainerLocationClient.setDRFeatureFlag(enabled);
   }
 }

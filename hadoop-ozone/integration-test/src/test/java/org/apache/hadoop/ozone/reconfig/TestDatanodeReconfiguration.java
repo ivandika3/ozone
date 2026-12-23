@@ -33,6 +33,7 @@ import org.apache.hadoop.hdds.tracing.TracingConfig;
 import org.apache.hadoop.ozone.HddsDatanodeService;
 import org.apache.hadoop.ozone.container.common.statemachine.DatanodeConfiguration;
 import org.apache.hadoop.ozone.container.common.statemachine.commandhandler.DeleteBlocksCommandHandler;
+import org.apache.hadoop.ozone.container.dr.ContainerDRReplicationConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -56,6 +57,7 @@ public abstract class TestDatanodeReconfiguration extends ReconfigurationTestBas
         .add(REPLICATION_STREAMS_LIMIT_KEY)
         .addAll(new DatanodeConfiguration().reconfigurableProperties())
         .addAll(new TracingConfig().reconfigurableProperties())
+        .addAll(new ContainerDRReplicationConfig().reconfigurableProperties())
         .build();
 
     assertProperties(getSubject(), expected);

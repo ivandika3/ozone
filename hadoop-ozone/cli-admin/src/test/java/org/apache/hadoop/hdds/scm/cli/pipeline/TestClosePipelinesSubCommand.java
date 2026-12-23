@@ -20,6 +20,7 @@ package org.apache.hadoop.hdds.scm.cli.pipeline;
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationFactor.ONE;
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationFactor.THREE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -43,6 +44,7 @@ import org.apache.hadoop.hdds.scm.pipeline.Pipeline;
 import org.apache.hadoop.hdds.scm.pipeline.PipelineID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -97,6 +99,16 @@ class TestClosePipelinesSubCommand {
             new String[]{"--all", "-t", "RS"},
             "Sending close command for 0 pipelines...\n",
             "by type, closed"
+        ),
+        arguments(
+            new String[]{"--all", "--dr-enabled"},
+            "Sending close command for 1 pipelines...\n",
+            "DR enabled"
+        ),
+        arguments(
+            new String[]{"--all", "--dr-enabled", "-t", "EC"},
+            "Sending close command for 0 pipelines...\n",
+            "DR enabled by type"
         )
     );
   }
@@ -126,12 +138,20 @@ class TestClosePipelinesSubCommand {
     assertEquals(expectedOutput, outContent.toString(DEFAULT_ENCODING));
   }
 
+  @Test
+  void testDrEnabledRequiresCloseAll() {
+    new CommandLine(cmd).parseArgs(PipelineID.randomId().getId().toString(), "--dr-enabled");
+    assertThrows(IllegalArgumentException.class, () -> cmd.execute(scmClient));
+  }
+
   private List<Pipeline> createPipelines() {
     List<Pipeline> pipelines = new ArrayList<>();
     pipelines.add(createPipeline(StandaloneReplicationConfig.getInstance(ONE),
         Pipeline.PipelineState.CLOSED));
     pipelines.add(createPipeline(RatisReplicationConfig.getInstance(THREE),
         Pipeline.PipelineState.OPEN));
+    pipelines.add(createPipeline(RatisReplicationConfig.getInstance(THREE),
+        Pipeline.PipelineState.OPEN, true));
     pipelines.add(createPipeline(RatisReplicationConfig.getInstance(THREE),
         Pipeline.PipelineState.CLOSED));
 
@@ -148,12 +168,17 @@ class TestClosePipelinesSubCommand {
 
   private Pipeline createPipeline(ReplicationConfig repConfig,
                                   Pipeline.PipelineState state) {
+    return createPipeline(repConfig, state, false);
+  }
+
+  private Pipeline createPipeline(ReplicationConfig repConfig, Pipeline.PipelineState state, boolean drEnabled) {
     return Pipeline.newBuilder()
         .setId(PipelineID.randomId())
         .setCreateTimestamp(System.currentTimeMillis())
         .setState(state)
         .setReplicationConfig(repConfig)
         .setNodes(createDatanodeDetails(1))
+        .setDrEnabled(drEnabled)
         .build();
   }
 

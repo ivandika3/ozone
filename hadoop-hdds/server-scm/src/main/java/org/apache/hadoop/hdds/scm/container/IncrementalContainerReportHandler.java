@@ -21,6 +21,7 @@ import java.io.IOException;
 import org.apache.hadoop.hdds.protocol.DatanodeDetails;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReplicaProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReplicaProto.State;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.container.report.ContainerReportValidator;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
@@ -48,6 +49,11 @@ public class IncrementalContainerReportHandler
       final ContainerManager containerManager,
       final SCMContext scmContext) {
     super(nodeManager, containerManager, scmContext);
+  }
+
+  public IncrementalContainerReportHandler(NodeManager nodeManager, ContainerManager containerManager,
+      SCMContext scmContext, SCMDRReplicationManager drReplicationManager) {
+    super(nodeManager, containerManager, scmContext, drReplicationManager);
   }
 
   @Override
@@ -90,6 +96,17 @@ public class IncrementalContainerReportHandler
         ContainerID id = ContainerID.valueOf(replicaProto.getContainerID());
         final ContainerInfo container;
         try {
+          if (hasInvalidDrMetadata(replicaProto)) {
+            getLogger().error("Ignoring the replica with DR metadata while DR is not enabled: {}",
+                detailsForLogging);
+            removeInvalidDrReplica(dd, id);
+            continue;
+          }
+          if (preProcessDrReplica(dd, findContainer(id), replicaProto)) {
+            // The DR replica is still managed by the DR replication manager
+            // and must not be visible to normal container management.
+            continue;
+          }
           try {
             container = getContainerManager().getContainer(id);
             // Ensure we reuse the same ContainerID instance in containerInfo
@@ -107,6 +124,7 @@ public class IncrementalContainerReportHandler
             if (datanodeInfo != null) {
               getNodeManager().removePendingAllocationForDatanode(datanodeInfo, id);
             }
+            postProcessDrReplica(replicaProto, id);
           }
           success = true;
         } catch (ContainerNotFoundException e) {
@@ -128,5 +146,13 @@ public class IncrementalContainerReportHandler
     }
 
     getContainerManager().notifyContainerReportProcessing(false, success);
+  }
+
+  private ContainerInfo findContainer(ContainerID id) {
+    try {
+      return getContainerManager().getContainer(id);
+    } catch (ContainerNotFoundException e) {
+      return null;
+    }
   }
 }

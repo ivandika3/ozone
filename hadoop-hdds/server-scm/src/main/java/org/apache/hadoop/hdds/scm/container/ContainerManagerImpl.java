@@ -257,6 +257,9 @@ public class ContainerManagerImpl implements ContainerManager {
         .setOwner(owner)
         .setContainerID(containerID.getId())
         .setReplicationType(pipeline.getType());
+    if (pipeline.isDrEnabled()) {
+      containerInfoBuilder.setDrEnabled(true);
+    }
 
     if (pipeline.getReplicationConfig() instanceof ECReplicationConfig) {
       containerInfoBuilder.setEcReplicationConfig(

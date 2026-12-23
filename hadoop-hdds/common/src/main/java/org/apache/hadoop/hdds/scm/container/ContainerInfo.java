@@ -88,6 +88,8 @@ public final class ContainerInfo implements Comparable<ContainerInfo> {
   @JsonProperty("healthState")
   private SimplifiedContainerHealthStateForReporting simplifiedHealthStateForReporting;
   private boolean suppressed;
+  // Whether the container is replicated to the DR data center.
+  private final boolean drEnabled;
 
   private ContainerInfo(Builder b) {
     containerID = ContainerID.valueOf(b.containerID);
@@ -105,6 +107,7 @@ public final class ContainerInfo implements Comparable<ContainerInfo> {
     simplifiedHealthStateForReporting = b.simplifiedHealthStateForReporting != null
         ? b.simplifiedHealthStateForReporting : SimplifiedContainerHealthStateForReporting.HEALTHY;
     suppressed = b.suppressed;
+    drEnabled = b.drEnabled;
   }
 
   public static Codec<ContainerInfo> getCodec() {
@@ -128,6 +131,10 @@ public final class ContainerInfo implements Comparable<ContainerInfo> {
 
     if (info.hasSuppressed()) {
       builder.setSuppressed(info.getSuppressed());
+    }
+
+    if (info.hasDrEnabled()) {
+      builder.setDrEnabled(info.getDrEnabled());
     }
 
     if (info.hasPipelineID()) {
@@ -294,6 +301,15 @@ public final class ContainerInfo implements Comparable<ContainerInfo> {
     this.suppressed = suppressed;
   }
 
+  /**
+   * Check if the container is replicated to the DR data center.
+   * Only included in JSON output when true.
+   */
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public boolean isDrEnabled() {
+    return drEnabled;
+  }
+
   @JsonIgnore
   public HddsProtos.ContainerInfoProto getProtobuf() {
     HddsProtos.ContainerInfoProto.Builder builder =
@@ -323,6 +339,10 @@ public final class ContainerInfo implements Comparable<ContainerInfo> {
       builder.setSuppressed(true);
     }
 
+    if (drEnabled) {
+      builder.setDrEnabled(true);
+    }
+
     return builder.build();
   }
 
@@ -342,6 +362,7 @@ public final class ContainerInfo implements Comparable<ContainerInfo> {
         + ", stateEnterTime=" + stateEnterTime
         + ", pipelineID=" + pipelineID
         + ", owner=" + owner
+        + ", drEnabled=" + drEnabled
         + '}';
   }
 
@@ -426,6 +447,7 @@ public final class ContainerInfo implements Comparable<ContainerInfo> {
     private ReplicationConfig replicationConfig;
     private SimplifiedContainerHealthStateForReporting simplifiedHealthStateForReporting;
     private boolean suppressed;
+    private boolean drEnabled;
 
     public Builder setPipelineID(PipelineID pipelineId) {
       this.pipelineID = pipelineId;
@@ -486,6 +508,11 @@ public final class ContainerInfo implements Comparable<ContainerInfo> {
 
     public Builder setSuppressed(boolean suppressed) {
       this.suppressed = suppressed;
+      return this;
+    }
+
+    public Builder setDrEnabled(boolean enabled) {
+      this.drEnabled = enabled;
       return this;
     }
 

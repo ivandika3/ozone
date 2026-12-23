@@ -106,11 +106,13 @@ public class OMAllocateBlockRequest extends OMKeyRequest {
     UserInfo userInfo = getUserIfNotExists(ozoneManager);
     ReplicationConfig repConfig = ReplicationConfig.fromProto(keyArgs.getType(),
         keyArgs.getFactor(), keyArgs.getEcReplicationConfig());
+    final OmBucketInfo bucketInfo = ozoneManager.getBucketInfo(keyArgs.getVolumeName(), keyArgs.getBucketName());
     // To allocate atleast one block passing requested size and scmBlockSize
     // as same value. When allocating block requested size is same as
     // scmBlockSize.
     final List<OmKeyLocationInfo> omKeyLocationInfoList = allocateBlock(repConfig, excludeList,
-        ozoneManager.getScmBlockSize(), keyArgs.getSortDatanodes(), userInfo, ozoneManager);
+        ozoneManager.getScmBlockSize(), keyArgs.getSortDatanodes(), userInfo, ozoneManager,
+        getDrEnabled(ozoneManager, bucketInfo));
 
     // Set modification time and normalize key if required.
     KeyArgs.Builder newKeyArgs =

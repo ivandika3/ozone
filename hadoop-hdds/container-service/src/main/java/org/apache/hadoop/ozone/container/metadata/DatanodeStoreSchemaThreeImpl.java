@@ -45,6 +45,7 @@ import org.apache.hadoop.hdds.utils.db.managed.ManagedSstFileReaderIterator;
 import org.apache.hadoop.ozone.container.common.helpers.BlockData;
 import org.apache.hadoop.ozone.container.common.interfaces.BlockIterator;
 import org.apache.hadoop.ozone.container.common.statemachine.DatanodeConfiguration;
+import org.apache.hadoop.ozone.container.dr.DRBlockDeltaRecord;
 import org.apache.hadoop.ozone.container.upgrade.VersionedDatanodeFeatures;
 import org.rocksdb.LiveFileMetaData;
 import org.rocksdb.RocksDBException;
@@ -55,10 +56,13 @@ import org.rocksdb.RocksDBException;
  * 1. A block data table.
  * 2. A metadata table.
  * 3. A Delete Transaction Table.
+ * 4. A DR block delta table for source-side DR replication of open containers.
  *
  * This is different from schema version 2 from these points:
  * - All keys have containerID as prefix.
  * - The table 3 has String as key instead of Long since we want to use prefix.
+ * - The DR block delta iterator uses the containerID prefix for RocksDB
+ *   prefix seek and then scans records ordered by BCSID.
  */
 public class DatanodeStoreSchemaThreeImpl extends DatanodeStoreWithIncrementalChunkList
     implements DeleteTransactionStore<String> {
@@ -107,6 +111,19 @@ public class DatanodeStoreSchemaThreeImpl extends DatanodeStoreWithIncrementalCh
         getFinalizeBlocksTableWithIterator().iterator(getContainerKeyPrefix(containerID)), filter);
   }
 
+  @Override
+  public BlockIterator<DRBlockDeltaRecord> getBlockDeltaIterator(long containerID) throws IOException {
+    return new KeyValueBlockDeltaIterator(containerID,
+        getDRBlockDeltaTableWithIterator().iterator(getContainerKeyPrefix(containerID)));
+  }
+
+  @Override
+  public BlockIterator<DRBlockDeltaRecord> getAllBlockDeltaIterator(long startContainerID) throws IOException {
+    Table.KeyValueIterator<String, DRBlockDeltaRecord> iterator = getDRBlockDeltaTableWithIterator().iterator();
+    iterator.seek(getContainerKeyPrefix(startContainerID));
+    return new KeyValueBlockDeltaIterator(iterator);
+  }
+
   public void removeKVContainerData(long containerID) throws IOException {
     String prefix = getContainerKeyPrefix(containerID);
     try (BatchOperation batch = getBatchHandler().initBatchOperation()) {
@@ -116,6 +133,7 @@ public class DatanodeStoreSchemaThreeImpl extends DatanodeStoreWithIncrementalCh
         getLastChunkInfoTable().deleteBatchWithPrefix(batch, prefix);
       }
       getDeleteTransactionTable().deleteBatchWithPrefix(batch, prefix);
+      getDRBlockDeltaTable().deleteBatchWithPrefix(batch, prefix);
       getBatchHandler().commitBatchOperation(batch);
     }
   }

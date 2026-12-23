@@ -35,6 +35,7 @@ import java.util.NavigableSet;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.management.ObjectName;
 import org.apache.hadoop.hdds.HddsConfigKeys;
@@ -49,6 +50,7 @@ import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.container.ContainerID;
 import org.apache.hadoop.hdds.scm.container.ContainerManager;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
+import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
@@ -135,6 +137,22 @@ public class PipelineManagerImpl implements PipelineManager {
       SCMServiceManager serviceManager,
       Clock clock,
       ScmVersionManager versionManager) throws IOException {
+    return newPipelineManager(conf, scmhaManager, nodeManager, null, pipelineStore, eventPublisher, scmContext,
+        serviceManager, clock, versionManager);
+  }
+
+  @SuppressWarnings("checkstyle:ParameterNumber")
+  public static PipelineManagerImpl newPipelineManager(
+      ConfigurationSource conf,
+      SCMHAManager scmhaManager,
+      NodeManager nodeManager,
+      DataCenterManager dataCenterManager,
+      Table<PipelineID, Pipeline> pipelineStore,
+      EventPublisher eventPublisher,
+      SCMContext scmContext,
+      SCMServiceManager serviceManager,
+      Clock clock,
+      ScmVersionManager versionManager) throws IOException {
 
     // Create PipelineStateManagerImpl
     PipelineStateManager stateManager = PipelineStateManagerImpl
@@ -146,7 +164,7 @@ public class PipelineManagerImpl implements PipelineManager {
 
     // Create PipelineFactory
     PipelineFactory pipelineFactory = new PipelineFactory(
-        nodeManager, stateManager, conf, eventPublisher, scmContext, versionManager);
+        nodeManager, stateManager, dataCenterManager, conf, eventPublisher, scmContext, versionManager);
 
     // Create PipelineManager
     PipelineManagerImpl pipelineManager = new PipelineManagerImpl(conf,
@@ -223,6 +241,12 @@ public class PipelineManagerImpl implements PipelineManager {
   public Pipeline createPipeline(ReplicationConfig replicationConfig,
       List<DatanodeDetails> excludedNodes, List<DatanodeDetails> favoredNodes)
       throws IOException {
+    return createPipeline(replicationConfig, excludedNodes, favoredNodes, false);
+  }
+
+  @Override
+  public Pipeline createPipeline(ReplicationConfig replicationConfig, List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, boolean drEnabled) throws IOException {
     checkIfPipelineCreationIsAllowed(replicationConfig);
 
     acquireWriteLock();
@@ -231,7 +255,7 @@ public class PipelineManagerImpl implements PipelineManager {
     try (Scope ignored = span.makeCurrent()) {
       try {
         pipeline = pipelineFactory.create(replicationConfig,
-            excludedNodes, favoredNodes);
+            excludedNodes, favoredNodes, drEnabled);
       } catch (IOException e) {
         metrics.incNumPipelineCreationFailed();
         throw e;
@@ -486,6 +510,38 @@ public class PipelineManagerImpl implements PipelineManager {
 
     metrics.removePipelineMetrics(pipelineID);
 
+  }
+
+  @Override
+  public int closePipelines(Predicate<Pipeline> predicate) throws IOException {
+    List<PipelineID> pipelineIds = getPipelines().stream()
+        .filter(pipeline -> !pipeline.isClosed())
+        .filter(predicate)
+        .map(Pipeline::getId)
+        .collect(Collectors.toList());
+    IOException failure = null;
+    int closedPipelines = 0;
+    for (PipelineID pipelineId : pipelineIds) {
+      try {
+        if (!getPipeline(pipelineId).isClosed()) {
+          closePipeline(pipelineId);
+          closedPipelines++;
+        }
+      } catch (PipelineNotFoundException e) {
+        LOG.debug("Pipeline {} was removed before it could be closed", pipelineId);
+      } catch (IOException e) {
+        IOException pipelineFailure = new IOException("Failed to close pipeline " + pipelineId, e);
+        if (failure == null) {
+          failure = pipelineFailure;
+        } else {
+          failure.addSuppressed(pipelineFailure);
+        }
+      }
+    }
+    if (failure != null) {
+      throw failure;
+    }
+    return closedPipelines;
   }
 
   /**
@@ -950,7 +1006,6 @@ public class PipelineManagerImpl implements PipelineManager {
     return this.backgroundPipelineScrubber;
   }
 
-  @VisibleForTesting
   public PipelineFactory getPipelineFactory() {
     return pipelineFactory;
   }

@@ -34,6 +34,7 @@ enum RequestType {
   FINALIZE = 8;
   SECRET_KEY = 9;
   CERT_ROTATE = 10;
+  SCM_DR = 11;
 }
 
 message Method {

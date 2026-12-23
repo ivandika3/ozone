@@ -216,6 +216,7 @@ public class BlockDeletingService extends BackgroundService {
     AtomicLong totalPendingBlockBytes = new AtomicLong(0L);
     Map<Long, ContainerData> containerDataMap =
         ozoneContainer.getContainerSet().getContainerMap().entrySet().stream()
+            .filter(e -> !e.getValue().getContainerData().isDrReplica())
             .filter(e -> (checkPendingDeletionBlocks(
                 e.getValue().getContainerData())))
             .filter(e -> isDeletionAllowed(e.getValue().getContainerData(),

@@ -60,6 +60,32 @@ public interface XceiverServerSpi {
   }
 
   /**
+   * Join a new pipeline of the given type with priority, and whether the containers created on the pipeline
+   * should record block deltas for DR.
+   */
+  default void addGroup(PipelineID pipelineId,
+      ReplicationType type,
+      List<DatanodeDetails> peers,
+      List<Integer> priorityList,
+      boolean drEnabled) throws IOException {
+    registerPipelineDrEnabled(pipelineId, drEnabled);
+    addGroup(pipelineId, type, peers, priorityList);
+  }
+
+  /**
+   * Record whether the containers created on an existing pipeline should record block deltas for DR.
+   */
+  default void registerPipelineDrEnabled(PipelineID pipelineId, boolean drEnabled) {
+  }
+
+  /**
+   * @return true if newly created containers on this pipeline should record block deltas for DR.
+   */
+  default boolean isDrEnabled(PipelineID pipelineId) {
+    return false;
+  }
+
+  /**
    * Get pipeline report for the XceiverServer instance.
    * @return list of report for each pipeline.
    */

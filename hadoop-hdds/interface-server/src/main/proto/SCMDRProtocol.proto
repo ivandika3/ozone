@@ -1,0 +1,127 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * These .proto interfaces are private and unstable.
+ * Please see http://wiki.apache.org/hadoop/Compatibility
+ * for what changes are allowed for a *unstable* .proto interface.
+ */
+// SCM DR replication state persisted in the SCM DB and replicated through
+// SCM Ratis (SCMRatisProtocol.RequestType.SCM_DR).
+syntax = "proto2";
+option java_package = "org.apache.hadoop.hdds.protocol.proto";
+option java_outer_classname = "SCMDRProtocol";
+option java_generate_equals_and_hash = true;
+package hadoop.hdds.scm.dr;
+
+import "hdds.proto";
+
+message SCMDRReplicationAssignmentProto {
+    enum State {
+        OPEN = 1;
+        CLOSED_CATCHING_UP = 2;
+        PROMOTING = 3;
+        PROMOTED = 4;
+        FALLBACK_COPY_PENDING = 5;
+    }
+
+    enum Event {
+        SOURCE_CLOSED = 1;
+        START_PROMOTION = 2;
+        TARGET_REPLICA_PROMOTED = 3;
+        FALLBACK_REQUIRED = 4;
+    }
+
+    required uint64 containerID = 1;
+    required uint64 assignmentEpoch = 2;
+    repeated hadoop.hdds.DatanodeDetailsProto sourceDns = 3;
+    required hadoop.hdds.DatanodeDetailsProto targetDn = 4;
+    optional string sourceDataCenter = 5;
+    optional string targetDataCenter = 6;
+    optional uint64 sourceBlockCommitSequenceId = 7 [default = 0];
+    required State state = 8;
+    optional uint64 createdTime = 9 [default = 0];
+    optional uint64 stateEnterTime = 10 [default = 0];
+    optional State previousState = 11 [default = OPEN];
+    optional uint64 previousStateEnterTime = 12 [default = 0];
+    optional uint64 updatedTime = 13 [default = 0];
+    optional uint32 reassignmentCount = 14 [default = 0];
+}
+
+message SCMDRProgressCheckpointProto {
+    enum Status {
+        CHECKPOINT_STATUS_UNKNOWN = 1;
+        REPLICATING = 2;
+        CAUGHT_UP_CLOSED = 3;
+        FALLBACK_REQUIRED = 4;
+        REASSIGNMENT_REQUIRED = 5;
+    }
+
+    enum FailureCode {
+        FAILURE_UNKNOWN = 1;
+        DELTA_GAP = 2;
+        OTHER = 3;
+        TARGET_CONTAINER_EXISTS = 4;
+        REASSIGNED_UNRESPONSIVE = 5;
+        REASSIGNED_RPO_BREACH = 6;
+        REASSIGNMENT_BLOCKED_NO_CLEAN_TARGET = 7;
+        REASSIGNMENT_BLOCKED_MAX_ATTEMPTS = 8;
+        BLOCK_UNAVAILABLE = 9;
+    }
+
+    required uint64 containerID = 1;
+    required uint64 assignmentEpoch = 2;
+    optional string targetDatanodeUuid = 3;
+    // Target replication watermark. At CAUGHT_UP_CLOSED this has advanced to
+    // the source BCSID; checksum validation derives its BCSID from the target's
+    // live blocks instead.
+    optional uint64 durableBlockCommitSequenceId = 4 [default = 0];
+    // At CAUGHT_UP_CLOSED this is the physical final source BCSID, including
+    // trailing non-EOF PutBlocks.
+    optional uint64 sourceBlockCommitSequenceId = 5 [default = 0];
+    optional uint64 oldestUnrecoveredPutBlockTime = 6 [default = 0];
+    optional uint64 lastReportReceivedTime = 7 [default = 0];
+    optional uint64 checkpointTime = 8 [default = 0];
+    optional uint64 lastDurableUpdateTime = 9 [default = 0];
+    optional Status status = 10 [default = CHECKPOINT_STATUS_UNKNOWN];
+    optional FailureCode failureCode = 11 [default = FAILURE_UNKNOWN];
+    optional string failureMessage = 12;
+}
+
+message SCMDRStaleReplicaCleanupProto {
+    enum Reason {
+        REASON_UNKNOWN = 1;
+        REASSIGNED_UNRESPONSIVE = 2;
+        REASSIGNED_RPO_BREACH = 3;
+        TARGET_CONTAINER_EXISTS = 4;
+        OLD_EPOCH_REPORT = 5;
+        STALE_REPLICA_REPORT = 6;
+        ABANDONED = 7;
+    }
+
+    required uint64 containerID = 1;
+    required hadoop.hdds.DatanodeDetailsProto staleDatanode = 2;
+    required uint64 staleAssignmentEpoch = 3;
+    required uint64 supersedingAssignmentEpoch = 4;
+    optional Reason reason = 5 [default = REASON_UNKNOWN];
+    optional uint64 createdTime = 6 [default = 0];
+    optional uint64 updatedTime = 7 [default = 0];
+    optional uint64 lastCommandTime = 8 [default = 0];
+    // Diagnostic only; never used to authorize abandonment or cleanup.
+    optional string message = 9;
+}

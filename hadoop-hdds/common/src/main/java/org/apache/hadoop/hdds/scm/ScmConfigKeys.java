@@ -374,11 +374,20 @@ public final class ScmConfigKeys {
       "ozone.scm.container.placement.impl";
   public static final String OZONE_SCM_PIPELINE_PLACEMENT_IMPL_KEY =
       "ozone.scm.pipeline.placement.impl";
+  public static final String OZONE_SCM_PIPELINE_PLACEMENT_EC_IMPL_KEY =
+      "ozone.scm.pipeline.placement.ec.impl";
   public static final String OZONE_SCM_CONTAINER_PLACEMENT_EC_IMPL_KEY =
       "ozone.scm.container.placement.ec.impl";
+  public static final String OZONE_SCM_CONTAINER_PLACEMENT_CHOOSE_NODE_MAX_RETRY =
+      "ozone.scm.container.placement.choose.node.max.retry";
+  public static final int OZONE_SCM_CONTAINER_PLACEMENT_CHOOSE_NODE_MAX_RETRY_DEFAULT = 3;
   public static final String OZONE_SCM_CONTAINER_PLACEMENT_RACK_SCATTER_CAPACITY_AWARE_ENABLED =
       "ozone.scm.container.placement.rack.scatter.capacity.aware.enabled";
   public static final boolean OZONE_SCM_CONTAINER_PLACEMENT_RACK_SCATTER_CAPACITY_AWARE_ENABLED_DEFAULT = false;
+  public static final String OZONE_SCM_CONTAINER_PLACEMENT_DCFLOW_SOURCE_DC =
+      "ozone.scm.container.placement.dcflow.source.dc";
+  public static final String OZONE_SCM_CONTAINER_PLACEMENT_DCFLOW_TARGET_DC =
+      "ozone.scm.container.placement.dcflow.target.dc";
 
   public static final String OZONE_SCM_PIPELINE_OWNER_CONTAINER_COUNT =
       "ozone.scm.pipeline.owner.container.count";

@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hadoop.hdds.annotation.InterfaceAudience;
+import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ContainerBlockID;
 import org.apache.hadoop.hdds.client.ECReplicationConfig;
 import org.apache.hadoop.hdds.client.RatisReplicationConfig;
@@ -176,7 +177,7 @@ public final class ScmBlockLocationProtocolClientSideTranslatorPB
       long size, int num,
       ReplicationConfig replicationConfig,
       String owner, ExcludeList excludeList,
-      String clientMachine
+      String clientMachine, CallerContext callerContext, boolean drEnabled
   ) throws IOException {
     Preconditions.checkArgument(size > 0, "block size must be greater than 0");
 
@@ -190,6 +191,14 @@ public final class ScmBlockLocationProtocolClientSideTranslatorPB
 
     if (StringUtils.isNotEmpty(clientMachine)) {
       requestBuilder.setClient(clientMachine);
+    }
+
+    if (callerContext != null) {
+      requestBuilder.setCallerContext(callerContext.getProtoBuf());
+    }
+
+    if (drEnabled) {
+      requestBuilder.setDrEnabled(true);
     }
 
     switch (replicationConfig.getReplicationType()) {

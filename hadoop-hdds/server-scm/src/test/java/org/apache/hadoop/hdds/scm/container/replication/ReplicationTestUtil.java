@@ -238,6 +238,7 @@ public final class ReplicationTestUtil {
     builder.setDatanodeDetails(datanodeDetails);
     builder.setSequenceId(seqId);
     builder.setOriginNodeId(originNodeId);
+    builder.setEmpty(keyCount == 0);
     return builder.build();
   }
 
@@ -276,6 +277,20 @@ public final class ReplicationTestUtil {
         .setNumberOfKeys(keyCount)
         .setUsedBytes(bytesUsed)
         .build();
+  }
+
+  public static ContainerInfo createContainerInfo(
+          ReplicationConfig replicationConfig, long containerID,
+          HddsProtos.LifeCycleState containerState, long sequenceId,
+          long keyCount, long bytesUsed) {
+    return TestContainerInfo.newBuilderForTest()
+            .setContainerID(containerID)
+            .setReplicationConfig(replicationConfig)
+            .setState(containerState)
+            .setNumberOfKeys(keyCount)
+            .setUsedBytes(bytesUsed)
+            .setSequenceId(sequenceId)
+            .build();
   }
 
   public static ContainerInfo createContainer(HddsProtos.LifeCycleState state,

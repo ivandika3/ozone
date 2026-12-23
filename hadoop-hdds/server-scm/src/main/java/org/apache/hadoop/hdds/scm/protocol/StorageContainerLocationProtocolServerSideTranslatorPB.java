@@ -89,6 +89,8 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainerWithPipelineResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainersOnDecomNodeRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainersOnDecomNodeResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRReportRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRReportResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDeletedBlocksTxnSummaryRequestProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDeletedBlocksTxnSummaryResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetExistContainerWithPipelinesInBatchRequestProto;
@@ -816,6 +818,41 @@ public final class StorageContainerLocationProtocolServerSideTranslatorPB
             .setGetContainerIdExportStatusResponse(
                 getContainerIdExportStatus(request.getGetContainerIdExportStatusRequest()))
             .build();
+      case DataCenterCommand:
+        return ScmContainerLocationResponse.newBuilder()
+            .setCmdType(request.getCmdType())
+            .setStatus(Status.OK)
+            .setDataCenterCommandResponseProto(
+                impl.handleDataCenterCommand(request.getDataCenterCommandRequestProto()))
+            .build();
+      case GetDRReport:
+        return ScmContainerLocationResponse.newBuilder()
+            .setCmdType(request.getCmdType())
+            .setStatus(Status.OK)
+            .setGetDRReportResponse(getDRReport(request.getGetDRReportRequest()))
+            .build();
+      case GetDRAssignment:
+        return ScmContainerLocationResponse.newBuilder()
+            .setCmdType(request.getCmdType())
+            .setStatus(Status.OK)
+            .setGetDRAssignmentResponse(
+                impl.getDRAssignment(request.getGetDRAssignmentRequest().getContainerID()))
+            .build();
+      case ListDRAssignments:
+        return ScmContainerLocationResponse.newBuilder()
+            .setCmdType(request.getCmdType())
+            .setStatus(Status.OK)
+            .setListDRAssignmentsResponse(impl.listDRAssignments(
+                request.getListDRAssignmentsRequest().getStartContainerID(),
+                request.getListDRAssignmentsRequest().getCount()))
+            .build();
+      case SetDRFeatureFlag:
+        return ScmContainerLocationResponse.newBuilder()
+            .setCmdType(request.getCmdType())
+            .setStatus(Status.OK)
+            .setSetDRFeatureFlagResponse(
+                impl.setDRFeatureFlag(request.getSetDRFeatureFlagRequest().getEnabled()))
+            .build();
       default:
         throw new IllegalArgumentException(
             "Unknown command type: " + request.getCmdType());
@@ -1204,6 +1241,12 @@ public final class StorageContainerLocationProtocolServerSideTranslatorPB
       throws IOException {
     return ReplicationManagerStatusResponseProto.newBuilder()
         .setIsRunning(impl.getReplicationManagerStatus()).build();
+  }
+
+  public GetDRReportResponseProto getDRReport(GetDRReportRequestProto request) throws IOException {
+    return request.hasContainerID() ? impl.getDRReport(request.getContainerID()) :
+        impl.getDRReport(request.getTopN(), request.getStaleReplicaLimit(), request.getSampleLimit(),
+            request.getFilter(), request.getLifecycleStatesList());
   }
 
   public ReplicationManagerReportResponseProto getReplicationManagerReport(

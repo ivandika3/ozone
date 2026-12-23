@@ -20,19 +20,33 @@ package org.apache.hadoop.hdds.scm.pipeline;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.time.Clock;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.hadoop.hdds.HddsConfigKeys;
 import org.apache.hadoop.hdds.client.RatisReplicationConfig;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.conf.OzoneConfiguration;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.scm.ScmConfigKeys;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.ha.SCMService.Event;
+import org.apache.hadoop.hdds.scm.server.StorageContainerManager;
 import org.apache.hadoop.ozone.OzoneConfigKeys;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +54,8 @@ import org.junit.jupiter.api.Test;
  * Tests for BackgroundPipelineCreator replication config selection.
  */
 public class TestBackgroundPipelineCreator {
+  private static final ReplicationConfig RATIS_THREE =
+      RatisReplicationConfig.getInstance(HddsProtos.ReplicationFactor.THREE);
 
   @Test
   public void testEcDefaultReplicationWithoutRatisThreeFlagCreatesNoPipelines()
@@ -139,4 +155,81 @@ public class TestBackgroundPipelineCreator {
     assertFalse(creator.shouldRun());
   }
 
+  @Test
+  public void testAdmittedDrCreationCanFinishAfterDrDisablement() throws Exception {
+    AtomicBoolean drEnabled = new AtomicBoolean(true);
+    PipelineManager pipelineManager = mock(PipelineManager.class);
+    BackgroundPipelineCreator creator = newDrAwareCreator(pipelineManager, drEnabled);
+    CountDownLatch creationStarted = new CountDownLatch(1);
+    CountDownLatch resumeCreation = new CountDownLatch(1);
+    CountDownLatch creationFinished = new CountDownLatch(1);
+    AtomicBoolean enabledAtCompletion = new AtomicBoolean(true);
+    Pipeline pipeline = MockPipeline.createPipeline(3).toBuilder().setDrEnabled(true).build();
+    doAnswer(invocation -> {
+      creationStarted.countDown();
+      if (!resumeCreation.await(10, TimeUnit.SECONDS)) {
+        throw new IOException("Timed out waiting to resume creation");
+      }
+      enabledAtCompletion.set(drEnabled.get());
+      creationFinished.countDown();
+      return pipeline;
+    }).when(pipelineManager).createPipeline(RATIS_THREE, true);
+
+    creator.notifyEventTriggered(Event.NEW_NODE_HANDLER_TRIGGERED);
+    creator.start();
+    try {
+      assertTrue(creationStarted.await(10, TimeUnit.SECONDS));
+      drEnabled.set(false);
+      resumeCreation.countDown();
+      assertTrue(creationFinished.await(10, TimeUnit.SECONDS));
+      creator.stop();
+      assertFalse(enabledAtCompletion.get());
+      verify(pipelineManager, times(1)).createPipeline(RATIS_THREE, true);
+    } finally {
+      resumeCreation.countDown();
+      creator.stop();
+    }
+  }
+
+  @Test
+  public void testDrDisablementBeforeAdmissionSkipsDrCreation() throws Exception {
+    AtomicBoolean drEnabled = new AtomicBoolean(true);
+    PipelineManager pipelineManager = mock(PipelineManager.class);
+    BackgroundPipelineCreator creator = newDrAwareCreator(pipelineManager, drEnabled);
+    CountDownLatch nonDrCreationStarted = new CountDownLatch(1);
+    doAnswer(invocation -> {
+      drEnabled.set(false);
+      nonDrCreationStarted.countDown();
+      throw new IOException("Pipeline capacity exhausted");
+    }).when(pipelineManager).createPipeline(RATIS_THREE);
+
+    creator.notifyEventTriggered(Event.NEW_NODE_HANDLER_TRIGGERED);
+    creator.start();
+    try {
+      assertTrue(nonDrCreationStarted.await(10, TimeUnit.SECONDS));
+    } finally {
+      creator.stop();
+    }
+    verify(pipelineManager, never()).createPipeline(any(), eq(true));
+  }
+
+  private static BackgroundPipelineCreator newDrAwareCreator(PipelineManager pipelineManager,
+      AtomicBoolean drEnabled) throws IOException {
+    OzoneConfiguration conf = new OzoneConfiguration();
+    conf.setTimeDuration(ScmConfigKeys.OZONE_SCM_PIPELINE_CREATION_INTERVAL, 1, TimeUnit.HOURS);
+    conf.setBoolean(ScmConfigKeys.OZONE_SCM_PIPELINE_AUTO_CREATE_FACTOR_ONE, false);
+    StorageContainerManager scm = mock(StorageContainerManager.class);
+    SCMDRReplicationManager drManager = mock(SCMDRReplicationManager.class);
+    when(scm.getScmDRReplicationManager()).thenReturn(drManager);
+    when(drManager.isEnabled()).thenAnswer(invocation -> drEnabled.get());
+    SCMContext scmContext = mock(SCMContext.class);
+    when(scmContext.getScm()).thenReturn(scm);
+    when(scmContext.isLeader()).thenReturn(true);
+    when(scmContext.isLeaderReady()).thenReturn(true);
+    when(scmContext.isInSafeMode()).thenReturn(false);
+    when(scmContext.threadNamePrefix()).thenReturn("");
+    doThrow(new IOException("Pipeline capacity exhausted")).when(pipelineManager).createPipeline(any());
+    doThrow(new IOException("Pipeline capacity exhausted")).when(pipelineManager).createPipeline(any(), anyBoolean());
+    return new BackgroundPipelineCreator(pipelineManager, conf, scmContext, Clock.systemUTC());
+  }
 }

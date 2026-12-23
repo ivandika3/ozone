@@ -20,7 +20,9 @@ package org.apache.hadoop.hdds.scm.container;
 import static com.fasterxml.jackson.databind.node.JsonNodeType.ARRAY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -238,5 +240,67 @@ class TestReplicationManagerReport {
     report.setSample(HddsProtos.LifeCycleState.CLOSED.toString(), containers);
     assertThrows(IllegalStateException.class, () -> report
         .setSample(HddsProtos.LifeCycleState.CLOSED.toString(), containers));
+  }
+
+  @Test
+  public void testPlacementStatsAreAbsentUntilInitialized() {
+    assertFalse(report.hasPlacementStats());
+    for (ReplicationManagerReport.PlacementState s : ReplicationManagerReport.PlacementState.values()) {
+      assertEquals(-1, report.getStat(s));
+    }
+  }
+
+  @Test
+  public void testPlacementStatsCanBeInitializedAndSampled() {
+    report.initPlacementStats();
+    report.incrementAndSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED, ContainerID.valueOf(1));
+    report.incrementAndSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED, ContainerID.valueOf(2));
+    report.increment(ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED_BYTES, 100);
+    report.increment(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED_BYTES, 25);
+
+    assertTrue(report.hasPlacementStats());
+    assertEquals(1, report.getStat(ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED));
+    assertEquals(1, report.getStat(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED));
+    assertEquals(100, report.getStat(ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED_BYTES));
+    assertEquals(25, report.getStat(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED_BYTES));
+    assertEquals(ContainerID.valueOf(1),
+        report.getSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED).get(0));
+    assertEquals(ContainerID.valueOf(2),
+        report.getSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED).get(0));
+  }
+
+  @Test
+  public void testPlacementSamplesAreSortedByWeightAndLimited() {
+    report.initPlacementStats();
+    final int limit = report.getSampleLimit();
+    for (int i = 0; i < limit * 2; i++) {
+      report.incrementAndSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED,
+          ContainerID.valueOf(i), i);
+    }
+
+    List<ContainerID> sample = report.getSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED);
+    assertEquals(limit, sample.size());
+    for (int i = 0; i < limit; i++) {
+      assertEquals(ContainerID.valueOf(limit * 2 - i - 1), sample.get(i));
+    }
+  }
+
+  @Test
+  public void testPlacementStatsSurviveProtobufRoundTrip() throws Exception {
+    report.initPlacementStats();
+    long value = 1;
+    for (ReplicationManagerReport.PlacementState s : ReplicationManagerReport.PlacementState.values()) {
+      report.increment(s, value++);
+    }
+    report.incrementAndSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED,
+        ContainerID.valueOf(7), 10);
+
+    ReplicationManagerReport newReport = ReplicationManagerReport.fromProtobuf(report.toProtobuf());
+    assertTrue(newReport.hasPlacementStats());
+    for (ReplicationManagerReport.PlacementState s : ReplicationManagerReport.PlacementState.values()) {
+      assertEquals(report.getStat(s), newReport.getStat(s));
+    }
+    assertEquals(report.getSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED),
+        newReport.getSample(ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED));
   }
 }

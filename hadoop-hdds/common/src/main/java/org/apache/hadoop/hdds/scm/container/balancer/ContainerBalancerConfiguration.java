@@ -125,6 +125,13 @@ public final class ContainerBalancerConfiguration {
       "default and is applicable only if it is non-empty.")
   private String includeNodes = "";
 
+  @Config(key = "hdds.container.balancer.include.datacenters", type = ConfigType.STRING, defaultValue =
+      "", tags = {ConfigTag.BALANCER}, description = "A list of data center " +
+      "names separated by commas. Only the Datanodes located in these data " +
+      "centers are balanced. This configuration is empty by default and is " +
+      "applicable only if it is non-empty.")
+  private String includeDataCenters = "";
+
   @Config(key = "hdds.container.balancer.exclude.datanodes", type = ConfigType.STRING, defaultValue =
       "", tags = {ConfigTag.BALANCER}, description = "A list of Datanode " +
       "hostnames or ip addresses separated by commas. The Datanodes specified" +
@@ -439,6 +446,31 @@ public final class ContainerBalancerConfiguration {
    */
   public void setIncludeNodes(String includeNodes) {
     this.includeNodes = includeNodes;
+  }
+
+  /**
+   * Gets a set of data center names whose Datanodes will be the exclusive
+   * participants in balancing.
+   * @return Set of data center names, or an empty set if the configuration
+   * is empty
+   */
+  public Set<String> getIncludeDataCenters() {
+    if (includeDataCenters.isEmpty()) {
+      return Collections.emptySet();
+    }
+    return Arrays.stream(includeDataCenters.split(","))
+        .map(String::trim)
+        .collect(Collectors.toSet());
+  }
+
+  /**
+   * Sets the data centers whose Datanodes will be the exclusive participants
+   * in balancing. Applicable only if the specified string is non-empty.
+   * @param includeDataCenters a String of data center names separated by
+   *                           commas
+   */
+  public void setIncludeDataCenters(String includeDataCenters) {
+    this.includeDataCenters = includeDataCenters;
   }
 
   /**

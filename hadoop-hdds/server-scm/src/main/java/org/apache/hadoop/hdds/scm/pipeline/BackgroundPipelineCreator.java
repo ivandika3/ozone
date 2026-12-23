@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import org.apache.commons.collections4.iterators.LoopingIterator;
+import org.apache.commons.lang3.tuple.Pair;
 import org.apache.hadoop.hdds.HddsConfigKeys;
 import org.apache.hadoop.hdds.client.RatisReplicationConfig;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
@@ -46,8 +47,12 @@ import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationFactor;
 import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.ScmUtils;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationUtils;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.ha.SCMService;
+import org.apache.hadoop.hdds.scm.server.OzoneStorageContainerManager;
+import org.apache.hadoop.hdds.scm.server.StorageContainerManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -220,12 +225,29 @@ public class BackgroundPipelineCreator implements SCMService {
       return;
     }
 
-    LoopingIterator it = new LoopingIterator(list);
+    // The DR-enabled and the non-DR pipelines are created independently.
+    final List<Pair<ReplicationConfig, Boolean>> pipelineParams = new ArrayList<>();
+    final boolean drEnabled = isDrEnabled();
+    for (ReplicationConfig replicationConfig : list) {
+      pipelineParams.add(Pair.of(replicationConfig, false));
+      if (drEnabled && SCMDRReplicationUtils.isSupportedReplicationConfig(replicationConfig)) {
+        pipelineParams.add(Pair.of(replicationConfig, true));
+      }
+    }
+
+    LoopingIterator it = new LoopingIterator(pipelineParams);
     while (it.hasNext()) {
-      ReplicationConfig replicationConfig = (ReplicationConfig) it.next();
+      @SuppressWarnings("unchecked")
+      final Pair<ReplicationConfig, Boolean> params = (Pair<ReplicationConfig, Boolean>) it.next();
 
       try {
-        Pipeline pipeline = pipelineManager.createPipeline(replicationConfig);
+        if (params.getValue() && !isDrEnabled()) {
+          it.remove();
+          continue;
+        }
+        // A creation admitted by the check above may finish after a concurrent DR disablement.
+        Pipeline pipeline = params.getValue() ? pipelineManager.createPipeline(params.getKey(), true)
+            : pipelineManager.createPipeline(params.getKey());
         LOG.info("Created new pipeline {}", pipeline);
       } catch (IOException ioe) {
         it.remove();
@@ -236,6 +258,15 @@ public class BackgroundPipelineCreator implements SCMService {
     }
 
     LOG.debug("BackgroundPipelineCreator createPipelines finished.");
+  }
+
+  private boolean isDrEnabled() {
+    final OzoneStorageContainerManager scm = scmContext.getScm();
+    if (!(scm instanceof StorageContainerManager)) {
+      return false;
+    }
+    final SCMDRReplicationManager drManager = ((StorageContainerManager) scm).getScmDRReplicationManager();
+    return drManager != null && drManager.isEnabled();
   }
 
   /**

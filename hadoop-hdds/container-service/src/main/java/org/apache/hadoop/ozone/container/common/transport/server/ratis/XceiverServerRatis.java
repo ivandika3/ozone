@@ -155,10 +155,13 @@ public final class XceiverServerRatis implements XceiverServerSpi {
   private final ConcurrentMap<RaftGroupId, ReplicationType> addingGroups = new ConcurrentHashMap<>();
   /**
    * The persisted {@link PipelineCreateInfoProto} of the groups, for reloading the groups on restart.
-   * Only {@link ReplicationType#CHAINED} is written; a group without an entry is {@link ReplicationType#RATIS}.
+   * Only {@link ReplicationType#CHAINED} groups and DR enabled groups are written;
+   * a group without a replication type is {@link ReplicationType#RATIS}.
    * It is null when the container set is read-only.
    */
   private final Table<PipelineID, PipelineCreateInfoProto> pipelineCreateInfoTable;
+  /** The groups whose newly created containers record block deltas for DR. */
+  private final Set<RaftGroupId> drEnabledGroups = ConcurrentHashMap.newKeySet();
   private final StateContext context;
   private boolean isStarted = false;
   private final DatanodeDetails datanodeDetails;
@@ -917,6 +920,15 @@ public final class XceiverServerRatis implements XceiverServerSpi {
       ReplicationType type,
       List<DatanodeDetails> peers,
       List<Integer> priorityList) throws IOException {
+    addGroup(pipelineID, type, peers, priorityList, false);
+  }
+
+  @Override
+  public void addGroup(PipelineID pipelineID,
+      ReplicationType type,
+      List<DatanodeDetails> peers,
+      List<Integer> priorityList,
+      boolean drEnabled) throws IOException {
     if (type == CHAINED && !VersionedDatanodeFeatures.isFinalized(STREAM_PUTBLOCK_WITHOUT_RAFT)) {
       // Otherwise, a downgraded datanode would fail to verify the .container file with the ReplicationType.
       throw new IOException("Failed to add " + type + " " + pipelineID
@@ -927,12 +939,25 @@ public final class XceiverServerRatis implements XceiverServerSpi {
     GroupManagementRequest request = GroupManagementRequest.newAdd(
         clientId, server.getId(), nextCallId(), group);
 
-    if (type == CHAINED) {
-      if (pipelineCreateInfoTable == null) {
-        throw new IOException("Failed to create CHAINED containers since pipelineCreateInfoTable == null");
+    if (type == CHAINED && pipelineCreateInfoTable == null) {
+      throw new IOException("Failed to create CHAINED containers since pipelineCreateInfoTable == null");
+    }
+    final boolean persistCreateInfo = type == CHAINED || drEnabled;
+    if (persistCreateInfo && pipelineCreateInfoTable != null) {
+      // Persist the info before adding the group, so that the group is reloaded as CHAINED/DR enabled on restart.
+      final PipelineCreateInfoProto.Builder info = PipelineCreateInfoProto.newBuilder();
+      if (type == CHAINED) {
+        info.setReplicationType(type);
       }
-      // Persist the type before adding the group, so that the group is reloaded as CHAINED on restart.
-      pipelineCreateInfoTable.put(pipelineID, PipelineCreateInfoProto.newBuilder().setReplicationType(type).build());
+      if (drEnabled) {
+        info.setDrEnabled(true);
+      }
+      pipelineCreateInfoTable.put(pipelineID, info.build());
+    }
+    // Ratis can begin serving the group before this method returns.
+    // Record the DR flag first so that the first CreateContainer request uses DR semantics.
+    if (drEnabled) {
+      drEnabledGroups.add(groupId);
     }
 
     final RaftClientReply reply;
@@ -941,8 +966,9 @@ public final class XceiverServerRatis implements XceiverServerSpi {
     try {
       reply = server.groupManagement(request);
     } catch (Exception e) {
-      if (type == CHAINED && !hasGroup(groupId)) {
+      if (persistCreateInfo && !hasGroup(groupId)) {
         deletePipelineCreateInfo(groupId);
+        drEnabledGroups.remove(groupId);
       }
       throw new IOException(e.getMessage(), e);
     } finally {
@@ -1068,6 +1094,49 @@ public final class XceiverServerRatis implements XceiverServerSpi {
   public void notifyGroupRemove(RaftGroupId gid) {
     // Remove Group ID entry from the active pipeline map
     activePipelines.remove(gid);
+    drEnabledGroups.remove(gid);
+  }
+
+  @Override
+  public void registerPipelineDrEnabled(PipelineID pipelineID, boolean drEnabled) {
+    if (!drEnabled) {
+      return;
+    }
+    drEnabledGroups.add(pipelineID.getGroupId());
+    if (pipelineCreateInfoTable == null) {
+      return;
+    }
+    try {
+      final PipelineCreateInfoProto info = pipelineCreateInfoTable.get(pipelineID);
+      if (info == null || !info.getDrEnabled()) {
+        final PipelineCreateInfoProto.Builder builder =
+            info == null ? PipelineCreateInfoProto.newBuilder() : info.toBuilder();
+        pipelineCreateInfoTable.put(pipelineID, builder.setDrEnabled(true).build());
+      }
+    } catch (IOException e) {
+      LOG.warn("Failed to persist the DR enabled flag of {}", pipelineID, e);
+    }
+  }
+
+  @Override
+  public boolean isDrEnabled(PipelineID pipelineID) {
+    final RaftGroupId groupId = pipelineID.getGroupId();
+    if (drEnabledGroups.contains(groupId)) {
+      return true;
+    }
+    // The group may have been reloaded on restart.
+    if (pipelineCreateInfoTable != null) {
+      try {
+        final PipelineCreateInfoProto info = pipelineCreateInfoTable.get(pipelineID);
+        if (info != null && info.getDrEnabled()) {
+          drEnabledGroups.add(groupId);
+          return true;
+        }
+      } catch (IOException e) {
+        LOG.warn("Failed to get the PipelineCreateInfo of {}", pipelineID, e);
+      }
+    }
+    return false;
   }
 
   void notifyGroupAdd(RaftGroupId gid) {

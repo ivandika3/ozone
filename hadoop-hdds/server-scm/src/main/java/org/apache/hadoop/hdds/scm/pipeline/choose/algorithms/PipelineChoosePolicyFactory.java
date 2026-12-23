@@ -19,6 +19,7 @@ package org.apache.hadoop.hdds.scm.pipeline.choose.algorithms;
 
 import com.google.common.annotations.VisibleForTesting;
 import java.lang.reflect.Constructor;
+import org.apache.hadoop.hdds.conf.ConfigurationSource;
 import org.apache.hadoop.hdds.scm.PipelineChoosePolicy;
 import org.apache.hadoop.hdds.scm.ScmConfig;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
@@ -48,13 +49,13 @@ public final class PipelineChoosePolicyFactory {
   }
 
   public static PipelineChoosePolicy getPolicy(final NodeManager nodeManager,
-      ScmConfig scmConfig, boolean forEC) throws SCMException {
+      ScmConfig scmConfig, ConfigurationSource conf, boolean forEC) throws SCMException {
     Class<? extends PipelineChoosePolicy> policyClass = null;
     String policyName = forEC ? scmConfig.getECPipelineChoosePolicyName() :
         scmConfig.getPipelineChoosePolicyName();
     try {
       policyClass = getClass(policyName, PipelineChoosePolicy.class);
-      return createPipelineChoosePolicyFromClass(nodeManager, policyClass);
+      return createPipelineChoosePolicyFromClass(nodeManager, conf, policyClass);
     } catch (Exception e) {
       Class<? extends PipelineChoosePolicy> defaultPolicy = forEC ?
           OZONE_SCM_EC_PIPELINE_CHOOSE_POLICY_IMPL_DEFAULT :
@@ -63,14 +64,14 @@ public final class PipelineChoosePolicyFactory {
         LOG.error("Met an exception while create pipeline choose policy "
             + "for the given class {}. Fallback to the default pipeline "
             + " choose policy {}", policyName, defaultPolicy, e);
-        return createPipelineChoosePolicyFromClass(nodeManager, defaultPolicy);
+        return createPipelineChoosePolicyFromClass(nodeManager, conf, defaultPolicy);
       }
       throw e;
     }
   }
 
   private static PipelineChoosePolicy createPipelineChoosePolicyFromClass(
-      final NodeManager nodeManager,
+      final NodeManager nodeManager, ConfigurationSource conf,
       Class<? extends PipelineChoosePolicy> policyClass) throws SCMException {
     Constructor<? extends PipelineChoosePolicy> constructor;
     try {
@@ -86,7 +87,7 @@ public final class PipelineChoosePolicyFactory {
     }
 
     try {
-      return constructor.newInstance().init(nodeManager);
+      return constructor.newInstance().init(nodeManager, conf);
     } catch (Exception e) {
       throw new RuntimeException("Failed to instantiate class " +
           policyClass.getCanonicalName() + " for " + e.getMessage());

@@ -96,6 +96,12 @@ public abstract class ContainerData {
   private final String originPipelineId;
   //ID of the datanode where this container is created
   private final String originNodeId;
+  // Whether block deltas of this container are recorded for DR replication
+  private boolean drEnabled;
+  // Whether this replica is a (hidden) DR target replica
+  private boolean drReplica;
+  // DR assignment epoch that created this replica, 0 if none
+  private long drAssignmentEpoch;
 
   /** Read/write/block statistics of this container. **/
   private final Statistics statistics = new Statistics();
@@ -189,6 +195,9 @@ public abstract class ContainerData {
         source.getLayoutVersion(), source.getMaxSize(),
         source.getOriginPipelineId(), source.getOriginNodeId(),
         source.getReplicationType(), source.getReplicaIndex());
+    drEnabled = source.isDrEnabled();
+    drReplica = source.isDrReplica();
+    drAssignmentEpoch = source.getDrAssignmentEpoch();
   }
 
   /**
@@ -567,6 +576,37 @@ public abstract class ContainerData {
    */
   public String getOriginNodeId() {
     return originNodeId;
+  }
+
+  public boolean isDrEnabled() {
+    return drEnabled;
+  }
+
+  public void setDrEnabled(boolean drEnabled) {
+    this.drEnabled = drEnabled;
+  }
+
+  public boolean isDrReplica() {
+    return drReplica;
+  }
+
+  public void setDrReplica(boolean drReplica) {
+    this.drReplica = drReplica;
+  }
+
+  public long getDrAssignmentEpoch() {
+    return drAssignmentEpoch;
+  }
+
+  public void setDrAssignmentEpoch(long drAssignmentEpoch) {
+    this.drAssignmentEpoch = drAssignmentEpoch;
+  }
+
+  /**
+   * @return true if the DR replica fields need to be persisted in the container file.
+   */
+  public boolean hasDrReplicaFields() {
+    return drReplica || drAssignmentEpoch != 0;
   }
 
   /**

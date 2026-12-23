@@ -202,6 +202,22 @@ public class TestDeleteBlocksCommandHandler {
   }
 
   @ContainerTestVersionInfo.ContainerTest
+  public void testDeleteBlocksCommandSkippedForDrReplica(ContainerTestVersionInfo versionInfo) throws Exception {
+    prepareTest(versionInfo);
+    Container<?> container = containerSet.getContainerIterator(volume1).next();
+    KeyValueContainerData containerData = (KeyValueContainerData) container.getContainerData();
+    containerData.setDrReplica(true);
+    DeletedBlocksTransaction transaction = createDeletedBlocksTransaction(1, containerData.getContainerID());
+
+    List<DeleteBlockTransactionResult> results = handler.executeCmdWithRetry(Arrays.asList(transaction));
+
+    verify(handler.getSchemaHandlers().get(containerData.getSupportedSchemaVersionOrDefault()), never())
+        .handle(any(), any());
+    assertEquals(1, results.size());
+    assertTrue(results.get(0).getSuccess());
+  }
+
+  @ContainerTestVersionInfo.ContainerTest
   public void testDeleteBlocksCommandHandlerWithTimeoutFailed(
       ContainerTestVersionInfo versionInfo) throws Exception {
     prepareTest(versionInfo);

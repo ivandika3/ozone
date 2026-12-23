@@ -150,6 +150,42 @@ public final class ContainerLogger {
   }
 
   /**
+   * Logged when a container replica is marked as a DR target replica.
+   *
+   * @param containerData The container that was marked DR.
+   * @param assignmentEpoch The DR assignment epoch that owns the replica.
+   */
+  public static void logDrMarked(ContainerData containerData, long assignmentEpoch) {
+    LOG.info(getMessage(containerData, "Event=DR_MARKED", "AssignmentEpoch=" + assignmentEpoch));
+  }
+
+  /**
+   * Logged when a DR target replica is promoted to normal replica identity.
+   *
+   * @param containerData The container that was promoted.
+   * @param assignmentEpoch The DR assignment epoch that promoted the replica.
+   * @param finalBlockCommitSequenceId Final source BCSID required for promotion.
+   */
+  public static void logDrPromoted(ContainerData containerData, long assignmentEpoch,
+      long finalBlockCommitSequenceId) {
+    LOG.info(getMessage(containerData, "Event=DR_PROMOTED", "AssignmentEpoch=" + assignmentEpoch,
+        "FinalBCSID=" + finalBlockCommitSequenceId));
+  }
+
+  /**
+   * Logged when source-side DR delta records are deleted after promotion.
+   *
+   * @param containerData The source container whose delta records were deleted.
+   * @param assignmentEpoch The DR assignment epoch that requested cleanup.
+   * @param sourceFinalBlockCommitSequenceId Final source BCSID for the assignment.
+   */
+  public static void logDrSourceDeltasCleaned(ContainerData containerData, long assignmentEpoch,
+      long sourceFinalBlockCommitSequenceId) {
+    LOG.info(getMessage(containerData, "Event=DR_SOURCE_DELTAS_CLEANED", "AssignmentEpoch=" + assignmentEpoch,
+        "SourceFinalBCSID=" + sourceFinalBlockCommitSequenceId));
+  }
+
+  /**
    * Logged when a container's checksum is updated.
    *
    * @param containerData The container which has the updated data checksum.

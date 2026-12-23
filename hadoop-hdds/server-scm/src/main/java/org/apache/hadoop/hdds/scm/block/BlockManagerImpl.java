@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import javax.management.ObjectName;
 import org.apache.hadoop.hdds.client.BlockID;
+import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ContainerBlockID;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.conf.ConfigurationSource;
@@ -36,6 +37,7 @@ import org.apache.hadoop.hdds.scm.ScmConfigKeys;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.common.helpers.AllocatedBlock;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ExcludeList;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.ha.SequenceIdGenerator;
 import org.apache.hadoop.hdds.scm.ha.SequenceIdType;
@@ -147,6 +149,20 @@ public class BlockManagerImpl implements BlockManager, BlockmanagerMXBean {
       ReplicationConfig replicationConfig,
       String owner, ExcludeList excludeList)
       throws IOException {
+    return allocateBlock(size, replicationConfig, owner, excludeList, null);
+  }
+
+  @Override
+  public AllocatedBlock allocateBlock(final long size,
+      ReplicationConfig replicationConfig,
+      String owner, ExcludeList excludeList, CallerContext callerContext)
+      throws IOException {
+    return allocateBlock(size, replicationConfig, owner, excludeList, callerContext, false);
+  }
+
+  @Override
+  public AllocatedBlock allocateBlock(long size, ReplicationConfig replicationConfig, String owner,
+      ExcludeList excludeList, CallerContext callerContext, boolean drEnabled) throws IOException {
     if (LOG.isTraceEnabled()) {
       LOG.trace("Size : {} , replicationConfig: {}", size, replicationConfig);
     }
@@ -161,7 +177,7 @@ public class BlockManagerImpl implements BlockManager, BlockmanagerMXBean {
     }
 
     ContainerInfo containerInfo = writableContainerFactory.getContainer(
-        size, replicationConfig, owner, excludeList);
+        size, replicationConfig, owner, excludeList, callerContext, drEnabled);
 
     if (containerInfo != null) {
       return newBlock(containerInfo);
@@ -185,6 +201,11 @@ public class BlockManagerImpl implements BlockManager, BlockmanagerMXBean {
     try {
       final Pipeline pipeline = pipelineManager
           .getPipeline(containerInfo.getPipelineID());
+      final SCMDRReplicationManager drManager = scm.getScmDRReplicationManager();
+      if (drManager != null) {
+        // Idempotent: only the first block of a DR-enabled container creates its DR assignment.
+        drManager.allocateOpenContainerAssignment(containerInfo, pipeline);
+      }
       long localID = sequenceIdGen.getNextId(SequenceIdType.localId);
       long containerID = containerInfo.getContainerID();
       AllocatedBlock.Builder abb =  new AllocatedBlock.Builder()

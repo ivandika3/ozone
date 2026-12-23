@@ -17,6 +17,9 @@
 
 package org.apache.hadoop.hdds.scm.container.placement.algorithms;
 
+import static org.apache.hadoop.hdds.scm.ScmConfigKeys.OZONE_SCM_CONTAINER_PLACEMENT_CHOOSE_NODE_MAX_RETRY;
+import static org.apache.hadoop.hdds.scm.ScmConfigKeys.OZONE_SCM_CONTAINER_PLACEMENT_CHOOSE_NODE_MAX_RETRY_DEFAULT;
+
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import java.util.ArrayList;
@@ -48,7 +51,7 @@ import org.slf4j.LoggerFactory;
  * recommend to use this if the network topology has more layers.
  * <p>
  */
-public final class SCMContainerPlacementRackAware
+public class SCMContainerPlacementRackAware
     extends SCMCommonPlacementPolicy {
   @VisibleForTesting
   private static final Logger LOG =
@@ -56,12 +59,12 @@ public final class SCMContainerPlacementRackAware
   private final NetworkTopology networkTopology;
   private boolean fallback;
   private static final int RACK_LEVEL = 1;
-  private static final int MAX_RETRY = 3;
+  private final int chooseNodeMaxRetry;
   private final SCMContainerPlacementMetrics metrics;
   // Used to check the placement policy is validated in the parent class
-  private static final int REQUIRED_RACKS = 2;
-  private static final String META_DATA_SIZE_REQUIRED = "metadataSizeRequired";
-  private static final String DATA_SIZE_REQUIRED = "dataSizeRequired";
+  protected static final int REQUIRED_RACKS = 2;
+  protected static final String META_DATA_SIZE_REQUIRED = "metadataSizeRequired";
+  protected static final String DATA_SIZE_REQUIRED = "dataSizeRequired";
 
   /**
    * Constructs a Container Placement with rack awareness.
@@ -80,6 +83,8 @@ public final class SCMContainerPlacementRackAware
     this.networkTopology = networkTopology;
     this.fallback = fallback;
     this.metrics = metrics;
+    this.chooseNodeMaxRetry = conf.getInt(OZONE_SCM_CONTAINER_PLACEMENT_CHOOSE_NODE_MAX_RETRY,
+        OZONE_SCM_CONTAINER_PLACEMENT_CHOOSE_NODE_MAX_RETRY_DEFAULT);
   }
 
   /**
@@ -107,6 +112,22 @@ public final class SCMContainerPlacementRackAware
       List<DatanodeDetails> favoredNodes, int nodesRequired,
       long metadataSizeRequired, long dataSizeRequired)
       throws SCMException {
+    return chooseDatanodesInScope(NetConstants.ROOT, usedNodes, excludedNodes,
+        favoredNodes, nodesRequired, metadataSizeRequired, dataSizeRequired);
+  }
+
+  /**
+   * Same as {@link #chooseDatanodesInternal(List, List, List, int, long, long)}
+   * but only chooses datanodes under the given network topology scope.
+   *
+   * @param scope - network topology scope, e.g. ROOT or a data center path.
+   */
+  protected List<DatanodeDetails> chooseDatanodesInScope(String scope,
+      List<DatanodeDetails> usedNodes,
+      List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, int nodesRequired,
+      long metadataSizeRequired, long dataSizeRequired)
+      throws SCMException {
     Map<String, Long> mapSizeRequired = new HashMap<>();
     mapSizeRequired.put(META_DATA_SIZE_REQUIRED, metadataSizeRequired);
     mapSizeRequired.put(DATA_SIZE_REQUIRED, dataSizeRequired);
@@ -115,11 +136,11 @@ public final class SCMContainerPlacementRackAware
       // If interface is called without used nodes
       // In this case consider only exclude nodes to determine racks
       return chooseDatanodesInternalLegacy(excludedNodes,
-          favoredNodes, nodesRequired, mapSizeRequired);
+          favoredNodes, nodesRequired, mapSizeRequired, scope);
     }
     Preconditions.checkArgument(nodesRequired > 0);
     metrics.incrDatanodeRequestCount(nodesRequired);
-    int datanodeCount = networkTopology.getNumOfLeafNode(NetConstants.ROOT);
+    int datanodeCount = networkTopology.getNumOfLeafNode(scope);
     int excludedNodesCount = excludedNodes == null ? 0 : excludedNodes.size();
     int usedNodesCount = usedNodes == null ? 0 : usedNodes.size();
     int unavailableNodesCount = countUnavailableNodes(usedNodes, excludedNodes);
@@ -158,7 +179,7 @@ public final class SCMContainerPlacementRackAware
       } else {
         firstNode = chooseNode(mutableExcludedNodes, null,
             null, metadataSizeRequired,
-            dataSizeRequired);
+            dataSizeRequired, scope);
       }
       chosenNodes.add(firstNode);
       nodesRequired--;
@@ -176,7 +197,7 @@ public final class SCMContainerPlacementRackAware
       } else {
         mutableExcludedNodes.add(firstNode);
         secondNode = chooseNode(mutableExcludedNodes, Arrays.asList(firstNode),
-            Arrays.asList(firstNode), metadataSizeRequired, dataSizeRequired);
+            Arrays.asList(firstNode), metadataSizeRequired, dataSizeRequired, scope);
       }
       chosenNodes.add(secondNode);
       nodesRequired--;
@@ -201,7 +222,7 @@ public final class SCMContainerPlacementRackAware
           favorIndex++;
         } else {
           firstNode = chooseNode(mutableExcludedNodes, mutableUsedNodes,
-              mutableUsedNodes, metadataSizeRequired, dataSizeRequired);
+              mutableUsedNodes, metadataSizeRequired, dataSizeRequired, scope);
         }
         chosenNodes.add(firstNode);
         nodesRequired--;
@@ -225,7 +246,7 @@ public final class SCMContainerPlacementRackAware
               mutableExcludedNodes.addAll(mutableUsedNodes);
               return chooseNodes(mutableExcludedNodes, chosenNodes,
                   mutableFavoredNodes, mutableUsedNodes, favorIndex,
-                  nodesRequired, mapSizeRequired);
+                  nodesRequired, mapSizeRequired, scope);
             }
           }
         }
@@ -240,7 +261,7 @@ public final class SCMContainerPlacementRackAware
         } else {
           secondNode =
               chooseNode(mutableExcludedNodes, mutableUsedNodes,
-                  mutableUsedNodes, metadataSizeRequired, dataSizeRequired);
+                  mutableUsedNodes, metadataSizeRequired, dataSizeRequired, scope);
         }
         chosenNodes.add(secondNode);
         mutableExcludedNodes.add(secondNode);
@@ -254,7 +275,7 @@ public final class SCMContainerPlacementRackAware
     }
     // choose remaining nodes on different racks
     return chooseNodes(mutableExcludedNodes, chosenNodes, mutableFavoredNodes,
-        mutableUsedNodes, favorIndex, nodesRequired, mapSizeRequired);
+        mutableUsedNodes, favorIndex, nodesRequired, mapSizeRequired, scope);
   }
 
   private static int countUnavailableNodes(List<DatanodeDetails> usedNodes, List<DatanodeDetails> excludedNodes) {
@@ -287,9 +308,18 @@ public final class SCMContainerPlacementRackAware
       List<DatanodeDetails> favoredNodes, int nodesRequired,
       Map<String, Long> mapSizeRequired)
       throws SCMException {
+    return chooseDatanodesInternalLegacy(excludedNodes, favoredNodes,
+        nodesRequired, mapSizeRequired, NetConstants.ROOT);
+  }
+
+  private List<DatanodeDetails> chooseDatanodesInternalLegacy(
+      List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, int nodesRequired,
+      Map<String, Long> mapSizeRequired, String scope)
+      throws SCMException {
     Preconditions.checkArgument(nodesRequired > 0);
     metrics.incrDatanodeRequestCount(nodesRequired);
-    int datanodeCount = networkTopology.getNumOfLeafNode(NetConstants.ROOT);
+    int datanodeCount = networkTopology.getNumOfLeafNode(scope);
     int excludedNodesCount = excludedNodes == null ? 0 : excludedNodes.size();
     if (datanodeCount < nodesRequired + excludedNodesCount) {
       throw new SCMException("Not enough datanodes to choose. " +
@@ -323,7 +353,7 @@ public final class SCMContainerPlacementRackAware
         favorIndex++;
       } else {
         firstNode = chooseNode(null, null, null, metadataSizeRequired,
-            dataSizeRequired);
+            dataSizeRequired, scope);
       }
       chosenNodes.add(firstNode);
       nodesRequired--;
@@ -341,7 +371,7 @@ public final class SCMContainerPlacementRackAware
         favorIndex++;
       } else {
         secondNode = chooseNode(chosenNodes, Arrays.asList(firstNode),
-            Arrays.asList(firstNode), metadataSizeRequired, dataSizeRequired);
+            Arrays.asList(firstNode), metadataSizeRequired, dataSizeRequired, scope);
       }
       chosenNodes.add(secondNode);
       nodesRequired--;
@@ -352,7 +382,7 @@ public final class SCMContainerPlacementRackAware
       mutableUsedNodes.addAll(chosenNodes);
       // choose remaining datanodes on different rack as first and second
       return chooseNodes(null, chosenNodes, mutableFavoredNodes,
-          mutableUsedNodes, favorIndex, nodesRequired, mapSizeRequired);
+          mutableUsedNodes, favorIndex, nodesRequired, mapSizeRequired, scope);
     } else {
       List<DatanodeDetails> mutableExcludedNodes = new ArrayList<>(excludedNodes);
       // choose node to meet replication requirement
@@ -369,7 +399,7 @@ public final class SCMContainerPlacementRackAware
           favorIndex++;
         } else {
           firstNode = chooseNode(mutableExcludedNodes, excludedNodes,
-              excludedNodes, metadataSizeRequired, dataSizeRequired);
+              excludedNodes, metadataSizeRequired, dataSizeRequired, scope);
         }
         chosenNodes.add(firstNode);
         nodesRequired--;
@@ -380,7 +410,7 @@ public final class SCMContainerPlacementRackAware
         mutableUsedNodes.addAll(chosenNodes);
         mutableUsedNodes.addAll(mutableExcludedNodes);
         return chooseNodes(null, chosenNodes, mutableFavoredNodes,
-            mutableUsedNodes, favorIndex, nodesRequired, mapSizeRequired);
+            mutableUsedNodes, favorIndex, nodesRequired, mapSizeRequired, scope);
       }
       // case 2: two or more excluded nodes, if these two nodes are
       // in the same rack, then choose nodes on different racks, otherwise,
@@ -395,7 +425,7 @@ public final class SCMContainerPlacementRackAware
             mutableUsedNodes.addAll(mutableExcludedNodes);
             return chooseNodes(mutableExcludedNodes, chosenNodes,
                 mutableFavoredNodes, mutableUsedNodes, favorIndex,
-                nodesRequired, mapSizeRequired);
+                nodesRequired, mapSizeRequired, scope);
           }
         }
       }
@@ -410,7 +440,7 @@ public final class SCMContainerPlacementRackAware
       } else {
         secondNode =
             chooseNode(chosenNodes, mutableExcludedNodes, mutableExcludedNodes,
-                metadataSizeRequired, dataSizeRequired);
+                metadataSizeRequired, dataSizeRequired, scope);
       }
       chosenNodes.add(secondNode);
       mutableExcludedNodes.add(secondNode);
@@ -423,7 +453,7 @@ public final class SCMContainerPlacementRackAware
       mutableUsedNodes.addAll(mutableExcludedNodes);
       return chooseNodes(mutableExcludedNodes, chosenNodes, mutableFavoredNodes,
           mutableUsedNodes,
-          favorIndex, nodesRequired, mapSizeRequired);
+          favorIndex, nodesRequired, mapSizeRequired, scope);
     }
   }
 
@@ -448,10 +478,10 @@ public final class SCMContainerPlacementRackAware
    * @return List of chosen datanodes.
    * @throws SCMException  SCMException
    */
-  private DatanodeDetails chooseNode(List<DatanodeDetails> excludedNodes,
+  protected DatanodeDetails chooseNode(List<DatanodeDetails> excludedNodes,
       List<DatanodeDetails> affinityNodes, List<DatanodeDetails> usedNodes,
       long metadataSizeRequired,
-      long dataSizeRequired) throws SCMException {
+      long dataSizeRequired, String scope) throws SCMException {
     List<String> excludedNodesForCapacity = new ArrayList<>();
     if (excludedNodes != null) {
       for (DatanodeDetails node : excludedNodes) {
@@ -459,7 +489,7 @@ public final class SCMContainerPlacementRackAware
       }
     }
 
-    // The places to look for a node, in order. Each one gets MAX_RETRY tries:
+    // The places to look for a node, in order. Each one gets chooseNodeMaxRetry tries:
     // 1. the rack of each affinity node;
     // 2. any rack that none of usedNodes is on (right away if there are no affinity nodes, otherwise only as a
     //    fallback);
@@ -479,10 +509,10 @@ public final class SCMContainerPlacementRackAware
 
     boolean outOfRetries = false;
     for (Step step : steps) {
-      int retries = MAX_RETRY;
+      int retries = chooseNodeMaxRetry;
       while (retries > 0) {
         metrics.incrDatanodeChooseAttemptCount();
-        DatanodeDetails node = (DatanodeDetails) networkTopology.chooseRandom(NetConstants.ROOT,
+        DatanodeDetails node = (DatanodeDetails) networkTopology.chooseRandom(scope,
             excludedNodesForCapacity, step.affinityNode == null ? usedNodes : null, step.affinityNode,
             step.ancestorGen);
         if (node == null) {
@@ -550,11 +580,12 @@ public final class SCMContainerPlacementRackAware
    * @return List of chosen datanodes.
    * @throws SCMException  SCMException
    */
-  private List<DatanodeDetails> chooseNodes(List<DatanodeDetails> excludedNodes,
+  @SuppressWarnings("checkstyle:ParameterNumber")
+  protected List<DatanodeDetails> chooseNodes(List<DatanodeDetails> excludedNodes,
       List<DatanodeDetails> chosenNodes, List<DatanodeDetails> favoredNodes,
       List<DatanodeDetails> usedNodes,
       int favorIndex, int nodesRequired,
-      Map<String, Long> mapSizeRequired) throws SCMException {
+      Map<String, Long> mapSizeRequired, String scope) throws SCMException {
     Preconditions.checkArgument(chosenNodes != null);
     List<DatanodeDetails> excludedNodeList = excludedNodes != null ?
         excludedNodes : chosenNodes;
@@ -570,7 +601,7 @@ public final class SCMContainerPlacementRackAware
       } else {
         chosenNode = chooseNode(excludedNodeList, null, usedNodes,
             mapSizeRequired.get(META_DATA_SIZE_REQUIRED),
-            mapSizeRequired.get(DATA_SIZE_REQUIRED));
+            mapSizeRequired.get(DATA_SIZE_REQUIRED), scope);
       }
       excludedNodeList.add(chosenNode);
       usedNodes.add(chosenNode);
@@ -582,6 +613,10 @@ public final class SCMContainerPlacementRackAware
         return Arrays.asList(chosenNodes.toArray(new DatanodeDetails[0]));
       }
     }
+  }
+
+  protected SCMContainerPlacementMetrics getMetrics() {
+    return metrics;
   }
 
   @Override

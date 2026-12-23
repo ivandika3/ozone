@@ -64,6 +64,7 @@ import org.apache.hadoop.ozone.om.helpers.OzoneFSUtils;
 import org.apache.hadoop.ozone.om.helpers.OzoneFileStatus;
 import org.apache.hadoop.ozone.om.helpers.OzoneFileStatusLight;
 import org.apache.hadoop.ozone.om.helpers.WithMetadata;
+import org.apache.hadoop.ozone.protocol.proto.OzoneManagerProtocolProtos.DROption;
 import org.apache.hadoop.ozone.security.acl.OzoneObj;
 import org.apache.hadoop.ozone.security.acl.OzoneObjInfo;
 
@@ -161,6 +162,10 @@ public class OzoneBucket extends WithMetadata {
    * Pending deletion namespace (Includes keys retained by snapshots).
    */
   private long pendingDeleteNamespace;
+  /**
+   * DR override of the bucket, null to inherit the OM default.
+   */
+  private Boolean drEnabled;
 
   protected OzoneBucket(Builder builder) {
     super(builder);
@@ -203,6 +208,7 @@ public class OzoneBucket extends WithMetadata {
       this.bucketLayout = builder.bucketLayout;
     }
     this.owner = builder.owner;
+    this.drEnabled = builder.drEnabled;
   }
 
   /**
@@ -310,6 +316,33 @@ public class OzoneBucket extends WithMetadata {
    */
   public String getOwner() {
     return owner;
+  }
+
+  /**
+   * Returns the DR override of the bucket, or null to inherit the OM default.
+   */
+  public Boolean getDrEnabled() {
+    return drEnabled;
+  }
+
+  /**
+   * Updates the DR override of the bucket, which applies to the blocks allocated afterwards.
+   */
+  public void setDrOption(DROption option) throws IOException {
+    proxy.setBucketDR(volumeName, name, option);
+    switch (option) {
+    case DR_ENABLED:
+      drEnabled = true;
+      break;
+    case DR_DISABLED:
+      drEnabled = false;
+      break;
+    case DR_UNSET:
+      drEnabled = null;
+      break;
+    default:
+      break;
+    }
   }
 
   public int getListCacheSize() {
@@ -1456,6 +1489,7 @@ public class OzoneBucket extends WithMetadata {
     private String owner;
     private long pendingDeleteBytes;
     private long pendingDeleteNamespace;
+    private Boolean drEnabled;
 
     protected Builder() {
     }
@@ -1549,6 +1583,11 @@ public class OzoneBucket extends WithMetadata {
 
     public Builder setOwner(String owner) {
       this.owner = owner;
+      return this;
+    }
+
+    public Builder setDrEnabled(Boolean drEnabled) {
+      this.drEnabled = drEnabled;
       return this;
     }
 

@@ -32,9 +32,11 @@ import org.apache.hadoop.hdds.protocol.proto.HddsProtos.LifeCycleEvent;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos.LifeCycleState;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReplicaProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReplicaProto.State;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
+import org.apache.hadoop.hdds.scm.node.states.NodeNotFoundException;
 import org.apache.hadoop.hdds.server.events.EventPublisher;
 import org.apache.hadoop.ozone.protocol.commands.CommandForDatanode;
 import org.apache.hadoop.ozone.protocol.commands.DeleteContainerCommand;
@@ -51,14 +53,89 @@ abstract class AbstractContainerReportHandler {
   private final NodeManager nodeManager;
   private final ContainerManager containerManager;
   private final SCMContext scmContext;
+  /** Null if the DR replicas are not handled, e.g. in Recon. */
+  private final SCMDRReplicationManager drReplicationManager;
 
   AbstractContainerReportHandler(NodeManager nodeManager, ContainerManager containerManager, SCMContext scmContext) {
+    this(nodeManager, containerManager, scmContext, null);
+  }
+
+  AbstractContainerReportHandler(NodeManager nodeManager, ContainerManager containerManager, SCMContext scmContext,
+      SCMDRReplicationManager drReplicationManager) {
     this.nodeManager = Objects.requireNonNull(nodeManager, "nodeManager == null");
     this.containerManager = Objects.requireNonNull(containerManager, "containerManager == null");
     this.scmContext = Objects.requireNonNull(scmContext, "scmContext == null");
+    this.drReplicationManager = drReplicationManager;
   }
 
   protected abstract Logger getLogger();
+
+  protected SCMDRReplicationManager getDrReplicationManager() {
+    return drReplicationManager;
+  }
+
+  /** @return true if the replica has DR metadata although its container is not DR-enabled on the datanode. */
+  static boolean hasInvalidDrMetadata(ContainerReplicaProto replica) {
+    return !replica.getDrEnabled() &&
+        (replica.getIsDRReplica() || replica.hasDrAssignmentEpoch());
+  }
+
+  /**
+   * DR pre-processing of a replica, which must run before the normal replica processing.
+   *
+   * @return true if the replica is a hidden DR replica, which must be excluded from
+   *         the normal NodeManager and ContainerManager replica accounting.
+   */
+  protected boolean preProcessDrReplica(DatanodeDetails datanode, ContainerInfo container,
+      ContainerReplicaProto replica) {
+    if (drReplicationManager == null) {
+      return false;
+    }
+    if (!replica.getDrEnabled()) {
+      if (container != null && container.isDrEnabled()) {
+        getLogger().warn("Container {} is DR-enabled in SCM but datanode {} reports the replica without DR enabled.",
+            container.containerID(), datanode);
+      }
+      return false;
+    }
+    final boolean isDRReplica = drReplicationManager.handleContainerReplicaReport(datanode, container, replica);
+    // A DR replica of an unknown container is not visible to normal container management either.
+    return isDRReplica || (container == null && replica.getIsDRReplica());
+  }
+
+  /**
+   * DR post-processing of a replica. It must observe the refreshed container state
+   * because the normal processing may have transitioned the container, e.g. CLOSING to CLOSED.
+   */
+  protected void postProcessDrReplica(ContainerReplicaProto replica, ContainerID containerID) {
+    if (drReplicationManager == null || !replica.getDrEnabled()) {
+      return;
+    }
+    try {
+      drReplicationManager.handleSourceContainerState(containerManager.getContainer(containerID));
+    } catch (ContainerNotFoundException e) {
+      getLogger().debug("Container {} not found for DR post-processing", containerID);
+    }
+  }
+
+  /** Remove the replica with invalid DR metadata from the DR and the normal replica accounting. */
+  protected void removeInvalidDrReplica(DatanodeDetails datanode, ContainerID containerID)
+      throws NodeNotFoundException {
+    if (drReplicationManager != null) {
+      drReplicationManager.removeDrReplicaReport(datanode, containerID.getId());
+    }
+    nodeManager.removeContainer(datanode, containerID);
+    try {
+      for (ContainerReplica replica : containerManager.getContainerReplicas(containerID)) {
+        if (replica.getDatanodeDetails().equals(datanode)) {
+          containerManager.removeContainerReplica(containerID, replica);
+          break;
+        }
+      }
+    } catch (ContainerNotFoundException | ContainerReplicaNotFoundException e) {
+      getLogger().warn("Failed to remove invalid container replica {} from datanode {}.", containerID, datanode, e);
+    }
+  }
 
   /** @return the container in SCM and the replica from a datanode details for logging. */
   protected static Object getDetailsForLogging(ContainerInfo container, ContainerReplicaProto replica,

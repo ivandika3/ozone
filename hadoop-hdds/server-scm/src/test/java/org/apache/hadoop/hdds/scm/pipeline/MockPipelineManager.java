@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
@@ -74,6 +75,12 @@ public class MockPipelineManager implements PipelineManager {
   public Pipeline createPipeline(ReplicationConfig replicationConfig,
       List<DatanodeDetails> excludedNodes, List<DatanodeDetails> favoredNodes)
       throws IOException {
+    return createPipeline(replicationConfig, excludedNodes, favoredNodes, false);
+  }
+
+  @Override
+  public Pipeline createPipeline(ReplicationConfig replicationConfig, List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, boolean drEnabled) throws IOException {
     Pipeline pipeline;
     if (replicationConfig.getReplicationType()
         == HddsProtos.ReplicationType.EC) {
@@ -85,6 +92,7 @@ public class MockPipelineManager implements PipelineManager {
               MockDatanodeDetails.randomDatanodeDetails(),
               MockDatanodeDetails.randomDatanodeDetails()));
     }
+    pipeline = pipeline.toBuilder().setDrEnabled(drEnabled).build();
 
     stateManager.addPipeline(pipeline.getProtobufMessage(
         ClientVersion.CURRENT));
@@ -238,6 +246,18 @@ public class MockPipelineManager implements PipelineManager {
       throws IOException {
     stateManager.updatePipelineState(pipelineId.getProtobuf(),
         HddsProtos.PipelineState.PIPELINE_CLOSED);
+  }
+
+  @Override
+  public int closePipelines(Predicate<Pipeline> predicate) throws IOException {
+    int closedPipelines = 0;
+    for (Pipeline pipeline : getPipelines()) {
+      if (!pipeline.isClosed() && predicate.test(pipeline)) {
+        closePipeline(pipeline.getId());
+        closedPipelines++;
+      }
+    }
+    return closedPipelines;
   }
 
   @Override

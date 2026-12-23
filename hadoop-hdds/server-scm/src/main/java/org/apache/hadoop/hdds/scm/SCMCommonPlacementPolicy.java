@@ -23,6 +23,7 @@ import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -71,9 +72,9 @@ public abstract class SCMCommonPlacementPolicy implements
    * new object each time. There are only used when there is no network topology
    * or the replication factor is 1 or the required racks is 1.
    */
-  private ContainerPlacementStatus validPlacement
+  private final ContainerPlacementStatus validPlacement
       = new ContainerPlacementStatusDefault(1, 1, 1);
-  private ContainerPlacementStatus invalidPlacement
+  private final ContainerPlacementStatus invalidPlacement
       = new ContainerPlacementStatusDefault(0, 1, 1);
 
   /**
@@ -138,6 +139,14 @@ public abstract class SCMCommonPlacementPolicy implements
           dataSizeRequired);
   }
 
+  @Override
+  public final List<DatanodeDetails> chooseDatanodes(List<DatanodeDetails> excludedNodes,
+      List<DatanodeDetails> favoredNodes, int nodesRequired, long metadataSizeRequired, long dataSizeRequired,
+      boolean drEnabled) throws SCMException {
+    return chooseDatanodes(UNSET_USED_NODES, excludedNodes, favoredNodes, nodesRequired, metadataSizeRequired,
+        dataSizeRequired, drEnabled);
+  }
+
   /**
    * For each node in the list, lookup the in memory object in node manager and
    * if it exists, swap the passed node with the in memory node. Then return
@@ -188,6 +197,14 @@ public abstract class SCMCommonPlacementPolicy implements
           List<DatanodeDetails> favoredNodes,
           int nodesRequired, long metadataSizeRequired, long dataSizeRequired)
           throws SCMException {
+    return chooseDatanodes(usedNodes, excludedNodes, favoredNodes, nodesRequired, metadataSizeRequired,
+        dataSizeRequired, false);
+  }
+
+  @Override
+  public final List<DatanodeDetails> chooseDatanodes(List<DatanodeDetails> usedNodes,
+      List<DatanodeDetails> excludedNodes, List<DatanodeDetails> favoredNodes, int nodesRequired,
+      long metadataSizeRequired, long dataSizeRequired, boolean drEnabled) throws SCMException {
 /*
   This method calls the chooseDatanodeInternal after fixing
   the excludeList to get the DatanodeDetails from the node manager.
@@ -203,7 +220,22 @@ public abstract class SCMCommonPlacementPolicy implements
  */
     return chooseDatanodesInternal(validateDatanodes(usedNodes),
             validateDatanodes(excludedNodes), favoredNodes, nodesRequired,
-            metadataSizeRequired, dataSizeRequired);
+            metadataSizeRequired, dataSizeRequired, drEnabled);
+  }
+
+  /**
+   * Same as {@link #chooseDatanodesInternal(List, List, List, int, long, long)}
+   * for a pipeline of the requested DR class. Only pipeline placement
+   * policies, which count the pipelines of each datanode, use drEnabled.
+   *
+   * @param drEnabled whether to apply the pipeline-count limits of the
+   *                  DR-enabled pipelines instead of the non-DR pipelines
+   */
+  protected List<DatanodeDetails> chooseDatanodesInternal(List<DatanodeDetails> usedNodes,
+      List<DatanodeDetails> excludedNodes, List<DatanodeDetails> favoredNodes, int nodesRequired,
+      long metadataSizeRequired, long dataSizeRequired, boolean drEnabled) throws SCMException {
+    return chooseDatanodesInternal(usedNodes, excludedNodes, favoredNodes, nodesRequired, metadataSizeRequired,
+        dataSizeRequired);
   }
 
   /**
@@ -259,6 +291,14 @@ public abstract class SCMCommonPlacementPolicy implements
    * @param list List of datanodeDetails to check
    * @return true if the passed list is not the UNSET_USED_NODES list
    */
+  protected ContainerPlacementStatus getValidPlacement() {
+    return validPlacement;
+  }
+
+  protected ContainerPlacementStatus getInvalidPlacement() {
+    return invalidPlacement;
+  }
+
   protected boolean usedNodesPassed(List<DatanodeDetails> list) {
     if (list == null) {
       return true;
@@ -396,6 +436,23 @@ public abstract class SCMCommonPlacementPolicy implements
   }
 
   /**
+   * Context-aware overload for required rack count.
+   * Policies that need extra information (e.g. the preferred data center
+   * inferred from the current replicas) can override this method, while
+   * existing policies can keep overriding
+   * {@link #getRequiredRackCount(int, int)}.
+   *
+   * @param numReplicas desired replica count
+   * @param excludedRackCount racks excluded by caller logic
+   * @param dns current replica locations used as placement context
+   * @return number of racks required by the policy
+   */
+  protected int getRequiredRackCount(int numReplicas, int excludedRackCount,
+      List<DatanodeDetails> dns) {
+    return getRequiredRackCount(numReplicas, excludedRackCount);
+  }
+
+  /**
    * Default implementation to return the max number of replicas per rack.
    * For simple policies that are not rack aware
    * we return numReplicas, from this default implementation.
@@ -441,7 +498,7 @@ public abstract class SCMCommonPlacementPolicy implements
       List<DatanodeDetails> dns, int replicas) {
     NetworkTopology topology = nodeManager.getClusterNetworkTopologyMap();
     // We have a network topology so calculate if it is satisfied or not.
-    int requiredRacks = getRequiredRackCount(replicas, 0);
+    int requiredRacks = getRequiredRackCount(replicas, 0, dns);
     // The leaf nodes are all at max level, so the number of nodes at
     // maxLevel - 1 is the rack count. Compute up front so we can
     // short-circuit when the topology has no rack information, which
@@ -559,14 +616,25 @@ public abstract class SCMCommonPlacementPolicy implements
   @Override
   public Set<ContainerReplica> replicasToCopyToFixMisreplication(
          Map<ContainerReplica, Boolean> replicas) {
+    return replicasToCopyToFixMisreplicationByRack(replicas);
+  }
+
+  /**
+   * Rack based part of {@link #replicasToCopyToFixMisreplication(Map)}, so
+   * that subclasses can extend it with additional criteria.
+   */
+  public Set<ContainerReplica> replicasToCopyToFixMisreplicationByRack(
+         Map<ContainerReplica, Boolean> replicas) {
     Map<Node, List<ContainerReplica>> placementGroupReplicaIdMap
             = replicas.keySet().stream()
             .collect(Collectors.groupingBy(replica ->
                     getPlacementGroup(replica.getDatanodeDetails())));
 
     int totalNumberOfReplicas = replicas.size();
+    List<DatanodeDetails> containerDNs = replicas.keySet().stream()
+        .map(ContainerReplica::getDatanodeDetails).collect(Collectors.toList());
     int requiredNumberOfPlacementGroups =
-            getRequiredRackCount(totalNumberOfReplicas, 0);
+            getRequiredRackCount(totalNumberOfReplicas, 0, containerDNs);
     Set<ContainerReplica> copyReplicaSet = Sets.newHashSet();
     List<List<ContainerReplica>> replicaSet = placementGroupReplicaIdMap
             .values().stream()
@@ -628,6 +696,23 @@ public abstract class SCMCommonPlacementPolicy implements
    *    *                                     unique replica
    * @return Set of replicas to be removed are computed.
    */
+  /**
+   * Create a comparator for ordering placement groups (racks) when selecting
+   * where to delete replicas first during over-replication fix.
+   * Subclasses can override to inject policy-aware ordering
+   * (e.g. data center aware preference) while reusing the common deletion flow.
+   *
+   * @param placementGroupCntMap rack -> total replica count
+   * @param replicaId the over-replicated replica index being processed
+   * @param replicas all replicas of the container
+   * @return comparator that orders racks for deletion priority
+   */
+  protected Comparator<Node> createDeleteOrderComparator(
+      Map<Node, Integer> placementGroupCntMap,
+      int replicaId, Set<ContainerReplica> replicas) {
+    return (o1, o2) -> Integer.compare(placementGroupCntMap.get(o2), placementGroupCntMap.get(o1));
+  }
+
   @Override
   public Set<ContainerReplica> replicasToRemoveToFixOverreplication(
           Set<ContainerReplica> replicas, int expectedCountPerUniqueReplica) {
@@ -658,9 +743,8 @@ public abstract class SCMCommonPlacementPolicy implements
       if (replicaIdMap.get(rid).size() <= expectedCountPerUniqueReplica) {
         break;
       }
-      Queue<Node> pq = new PriorityQueue<>((o1, o2) ->
-              Integer.compare(placementGroupCntMap.get(o2),
-                      placementGroupCntMap.get(o1)));
+      Queue<Node> pq = new PriorityQueue<>(
+          createDeleteOrderComparator(placementGroupCntMap, rid, replicas));
       pq.addAll(placementGroupReplicaIdMap.entrySet()
               .stream()
               .filter(nodeMapEntry -> nodeMapEntry.getValue().containsKey(rid))

@@ -222,6 +222,49 @@ public class TestKeyValueContainer {
         "DB does not exist");
   }
 
+  @ContainerTestVersionInfo.ContainerTest
+  public void testPromoteDrReplicaClearsDrIdentity(ContainerTestVersionInfo versionInfo) throws Exception {
+    init(versionInfo);
+    createContainer();
+    keyValueContainerData.setDrEnabled(true);
+    markDRReplica(7L);
+    keyValueContainer.updateBlockCommitSequenceId(12L);
+
+    keyValueContainer.promoteDrReplica(7L, 12L);
+
+    assertFalse(keyValueContainerData.isDrReplica());
+    assertEquals(7L, keyValueContainerData.getDrAssignmentEpoch());
+    assertEquals(ContainerProtos.ContainerDataProto.State.CLOSED, keyValueContainerData.getState());
+    assertFalse(keyValueContainer.getContainerReport().getIsDRReplica());
+    assertEquals(7L, keyValueContainer.getContainerReport().getDrAssignmentEpoch());
+    assertTrue(keyValueContainer.getContainerReport().getDrEnabled());
+
+    KeyValueContainerData reloaded =
+        (KeyValueContainerData) ContainerDataYaml.readContainerFile(keyValueContainer.getContainerFile());
+    assertTrue(reloaded.isDrEnabled());
+    assertFalse(reloaded.isDrReplica());
+    assertEquals(7L, reloaded.getDrAssignmentEpoch());
+  }
+
+  @ContainerTestVersionInfo.ContainerTest
+  public void testPromoteDrReplicaRequiresExactFinalBcsid(ContainerTestVersionInfo versionInfo) throws Exception {
+    init(versionInfo);
+    createContainer();
+    markDRReplica(7L);
+    keyValueContainer.updateBlockCommitSequenceId(13L);
+
+    assertThrows(StorageContainerException.class, () -> keyValueContainer.promoteDrReplica(7L, 12L));
+    assertThrows(StorageContainerException.class, () -> keyValueContainer.promoteDrReplica(8L, 13L));
+
+    assertTrue(keyValueContainerData.isDrReplica());
+    assertEquals(ContainerProtos.ContainerDataProto.State.OPEN, keyValueContainerData.getState());
+  }
+
+  private void markDRReplica(long assignmentEpoch) {
+    keyValueContainerData.setDrReplica(true);
+    keyValueContainerData.setDrAssignmentEpoch(assignmentEpoch);
+  }
+
   /**
    * Tests repair of containers affected by the bug reported in HDDS-6235.
    */

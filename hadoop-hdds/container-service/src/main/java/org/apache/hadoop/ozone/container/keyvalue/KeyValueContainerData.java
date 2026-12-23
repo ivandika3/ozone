@@ -28,6 +28,7 @@ import static org.apache.hadoop.ozone.OzoneConsts.CONTAINER_DB_TYPE;
 import static org.apache.hadoop.ozone.OzoneConsts.CONTAINER_DB_TYPE_ROCKSDB;
 import static org.apache.hadoop.ozone.OzoneConsts.DELETE_TRANSACTION_KEY;
 import static org.apache.hadoop.ozone.OzoneConsts.DELETING_KEY_PREFIX;
+import static org.apache.hadoop.ozone.OzoneConsts.DR_LATEST_EOF_BLOCK_COMMIT_SEQUENCE_ID;
 import static org.apache.hadoop.ozone.OzoneConsts.METADATA_PATH;
 import static org.apache.hadoop.ozone.OzoneConsts.PENDING_DELETE_BLOCK_BYTES;
 import static org.apache.hadoop.ozone.OzoneConsts.PENDING_DELETE_BLOCK_COUNT;
@@ -40,6 +41,7 @@ import static org.apache.hadoop.ozone.container.metadata.DatanodeSchemaThreeDBDe
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
+import com.google.common.primitives.Longs;
 import java.io.File;
 import java.io.IOException;
 import java.util.Collections;
@@ -56,6 +58,7 @@ import org.apache.hadoop.hdds.scm.container.common.helpers.StorageContainerExcep
 import org.apache.hadoop.hdds.upgrade.HDDSLayoutFeature;
 import org.apache.hadoop.hdds.utils.MetadataKeyFilters.KeyPrefixFilter;
 import org.apache.hadoop.hdds.utils.db.BatchOperation;
+import org.apache.hadoop.hdds.utils.db.FixedLengthStringCodec;
 import org.apache.hadoop.hdds.utils.db.Table;
 import org.apache.hadoop.ozone.container.common.impl.ContainerData;
 import org.apache.hadoop.ozone.container.common.impl.ContainerLayoutVersion;
@@ -289,7 +292,7 @@ public class KeyValueContainerData extends ContainerData {
   }
 
   ContainerReplicaProto buildContainerReplicaProto() throws StorageContainerException {
-    return getStatistics().setContainerReplicaProto(ContainerReplicaProto.newBuilder())
+    ContainerReplicaProto.Builder builder = getStatistics().setContainerReplicaProto(ContainerReplicaProto.newBuilder())
         .setContainerID(getContainerID())
         .setState(getContainerReplicaProtoState(getState()))
         .setIsEmpty(isEmpty())
@@ -298,7 +301,14 @@ public class KeyValueContainerData extends ContainerData {
         .setBlockCommitSequenceId(getBlockCommitSequenceId())
         .setDeleteTransactionId(getDeleteTransactionId())
         .setDataChecksum(getDataChecksum())
-        .build();
+        .setDrEnabled(isDrEnabled());
+    if (isDrReplica()) {
+      builder.setIsDRReplica(true);
+    }
+    if (getDrAssignmentEpoch() != 0L) {
+      builder.setDrAssignmentEpoch(getDrAssignmentEpoch());
+    }
+    return builder.build();
   }
 
   // TODO remove one of the State from proto
@@ -362,6 +372,7 @@ public class KeyValueContainerData extends ContainerData {
     builder.setContainerID(this.getContainerID());
     builder.setContainerPath(this.getContainerPath());
     builder.setState(this.getState());
+    builder.setDrEnabled(this.isDrEnabled());
 
     for (Map.Entry<String, String> entry : getMetadata().entrySet()) {
       ContainerProtos.KeyValue.Builder keyValBuilder =
@@ -429,6 +440,10 @@ public class KeyValueContainerData extends ContainerData {
     return formatKey(Long.toString(localID));
   }
 
+  public String getDRBlockDeltaKey(long bcsId, long localID) {
+    return formatKey(fixedLengthLongKey(bcsId) + fixedLengthLongKey(localID));
+  }
+
   public String getDeletingBlockKey(long localID) {
     return formatKey(DELETING_KEY_PREFIX + localID);
   }
@@ -443,6 +458,10 @@ public class KeyValueContainerData extends ContainerData {
 
   public String getBcsIdKey() {
     return formatKey(BLOCK_COMMIT_SEQUENCE_ID);
+  }
+
+  public String getDRLatestEofBcsIdKey() {
+    return formatKey(DR_LATEST_EOF_BLOCK_COMMIT_SEQUENCE_ID);
   }
 
   public String getBlockCountKey() {
@@ -512,6 +531,11 @@ public class KeyValueContainerData extends ContainerData {
       key = getContainerKeyPrefix(getContainerID()) + key;
     }
     return key;
+  }
+
+  private static String fixedLengthLongKey(long value) {
+    Preconditions.checkArgument(value >= 0, "value cannot be negative");
+    return FixedLengthStringCodec.bytes2String(Longs.toByteArray(value));
   }
 
   public boolean hasSchema(String version) {

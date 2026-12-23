@@ -121,6 +121,14 @@ public interface ChunkManager {
     // no-op
   }
 
+  /**
+   * Release the resources of a block whose chunks were partially written and will not be finished.
+   */
+  default void abortWriteChunks(KeyValueContainer kvContainer,
+      BlockData blockData) throws IOException {
+    // no-op
+  }
+
   default void finalizeWriteChunk(KeyValueContainer container,
       BlockID blockId) throws IOException {
     // no-op

@@ -21,6 +21,7 @@ import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationFactor
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationFactor.THREE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -90,6 +91,15 @@ public class TestListPipelinesSubCommand {
     String output = outContent.toString(DEFAULT_ENCODING);
     assertEquals(3, output.split(System.getProperty("line.separator")).length);
     assertEquals(-1, output.indexOf("CLOSED"));
+  }
+
+  @Test
+  public void testOnlyDrEnabledReturned() throws IOException {
+    new CommandLine(cmd).parseArgs("--dr-enabled-only");
+    cmd.execute(scmClient);
+    String output = outContent.toString(DEFAULT_ENCODING);
+    assertEquals(1, output.split(System.getProperty("line.separator")).length);
+    assertTrue(output.contains("DREnabled:true"));
   }
 
   @Test
@@ -179,7 +189,7 @@ public class TestListPipelinesSubCommand {
     pipelines.add(createPipeline(StandaloneReplicationConfig.getInstance(ONE),
         Pipeline.PipelineState.OPEN));
     pipelines.add(createPipeline(RatisReplicationConfig.getInstance(THREE),
-        Pipeline.PipelineState.OPEN));
+        Pipeline.PipelineState.OPEN, true));
     pipelines.add(createPipeline(RatisReplicationConfig.getInstance(THREE),
         Pipeline.PipelineState.CLOSED));
 
@@ -195,12 +205,17 @@ public class TestListPipelinesSubCommand {
 
   private Pipeline createPipeline(ReplicationConfig repConfig,
       Pipeline.PipelineState state) {
+    return createPipeline(repConfig, state, false);
+  }
+
+  private Pipeline createPipeline(ReplicationConfig repConfig, Pipeline.PipelineState state, boolean drEnabled) {
     return Pipeline.newBuilder()
         .setId(PipelineID.randomId())
         .setCreateTimestamp(System.currentTimeMillis())
         .setState(state)
         .setReplicationConfig(repConfig)
         .setNodes(createDatanodeDetails(1))
+        .setDrEnabled(drEnabled)
         .build();
   }
 

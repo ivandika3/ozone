@@ -26,6 +26,10 @@ import static org.apache.hadoop.hdds.scm.ScmConfigKeys.OZONE_SCM_HANDLER_COUNT_K
 import static org.apache.hadoop.hdds.scm.ScmUtils.checkIfCertSignRequestAllowed;
 import static org.apache.hadoop.hdds.scm.ha.HASecurityUtils.createSCMRatisTLSConfig;
 import static org.apache.hadoop.hdds.scm.server.StorageContainerManager.startRpcServer;
+import static org.apache.hadoop.hdds.scm.utils.DataCenterCommandUtils.genGetHostMapResponseProto;
+import static org.apache.hadoop.hdds.scm.utils.DataCenterCommandUtils.genGetShadowResponseProto;
+import static org.apache.hadoop.hdds.scm.utils.DataCenterCommandUtils.getHostMap;
+import static org.apache.hadoop.hdds.scm.utils.DataCenterCommandUtils.getShadow;
 import static org.apache.hadoop.hdds.server.ServerUtils.getRemoteUserName;
 import static org.apache.hadoop.hdds.server.ServerUtils.updateRPCListenAddress;
 import static org.apache.hadoop.hdds.utils.HddsServerUtil.getRemoteUser;
@@ -46,10 +50,12 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.hadoop.fs.CommonConfigurationKeysPublic;
@@ -66,10 +72,24 @@ import org.apache.hadoop.hdds.protocol.proto.ReconfigureProtocolProtos.Reconfigu
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.StorageReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ContainerBalancerStatusInfoResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DRAssignmentProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DRProgressCheckpointProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DRReportEntryProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DRReportProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DRStaleReplicaProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterClearAutoShadowResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandRequestProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterCommandResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterSetHostMapResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DataCenterSetShadowResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DecommissionScmResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.DecommissionScmResponseProto.Builder;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetContainerIdExportStatusResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRAssignmentResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.GetDRReportResponseProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.ListDRAssignmentsResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SafeModeRuleStatusProto;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.SetDRFeatureFlagResponseProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerLocationProtocolProtos.StartContainerBalancerResponseProto;
 import org.apache.hadoop.hdds.protocolPB.ReconfigureProtocolPB;
 import org.apache.hadoop.hdds.protocolPB.ReconfigureProtocolServerSideTranslatorPB;
@@ -90,8 +110,14 @@ import org.apache.hadoop.hdds.scm.container.balancer.ContainerBalancerStatusInfo
 import org.apache.hadoop.hdds.scm.container.balancer.IllegalContainerBalancerStateException;
 import org.apache.hadoop.hdds.scm.container.balancer.InvalidContainerBalancerConfigurationException;
 import org.apache.hadoop.hdds.scm.container.common.helpers.ContainerWithPipeline;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRProgressCheckpoint;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationAssignment;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationConfig;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReport;
 import org.apache.hadoop.hdds.scm.container.reconciliation.ReconciliationEligibilityHandler;
 import org.apache.hadoop.hdds.scm.container.reconciliation.ReconciliationEligibilityHandler.EligibilityResult;
+import org.apache.hadoop.hdds.scm.dc.DataCenterManager;
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException;
 import org.apache.hadoop.hdds.scm.exceptions.SCMException.ResultCodes;
@@ -130,10 +156,12 @@ import org.apache.hadoop.ozone.upgrade.UpgradeFinalization.StatusAndMessages;
 import org.apache.hadoop.security.UserGroupInformation;
 import org.apache.hadoop.security.token.Token;
 import org.apache.hadoop.util.StringUtils;
+import org.apache.hadoop.util.Time;
 import org.apache.ratis.grpc.GrpcTlsConfig;
 import org.apache.ratis.protocol.RaftGroup;
 import org.apache.ratis.protocol.RaftPeer;
 import org.apache.ratis.protocol.RaftPeerId;
+import org.apache.ratis.util.function.CheckedSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -337,7 +365,35 @@ public class SCMClientProtocolServer implements
           scm.getContainerManager().getContainerReplicas(cid));
     }
 
+    pipeline = withDrFallbackDatanodes(container.getContainerID(), pipeline);
     return new ContainerWithPipeline(container, pipeline);
+  }
+
+  /**
+   * Adds the datanodes hosting a hidden DR replica of the container to the
+   * read pipeline, so that clients can read from them when the other
+   * datanodes are not available.
+   */
+  @VisibleForTesting
+  public Pipeline withDrFallbackDatanodes(long containerID, Pipeline pipeline) {
+    final SCMDRReplicationManager drReplicationManager = scm.getScmDRReplicationManager();
+    if (drReplicationManager == null || pipeline == null ||
+        pipeline.getType() != HddsProtos.ReplicationType.RATIS || !drReplicationManager.isEnabled()) {
+      return pipeline;
+    }
+    final List<DatanodeDetails> drDatanodes = drReplicationManager.getActiveDrReplicaDatanodes(containerID);
+    if (drDatanodes.isEmpty()) {
+      return pipeline;
+    }
+    final List<DatanodeDetails> drNodes = new ArrayList<>(pipeline.getDRNodes());
+    for (DatanodeDetails drDatanode : drDatanodes) {
+      if (!drNodes.contains(drDatanode)) {
+        drNodes.add(drDatanode);
+      }
+    }
+    return pipeline.toBuilder()
+        .setDRNodes(drNodes)
+        .build();
   }
 
   @Override
@@ -1854,6 +1910,335 @@ public class SCMClientProtocolServer implements
     } catch (IOException ex) {
       AUDIT.logWriteFailure(buildAuditMessageForFailure(action, auditMap, ex));
       throw ex;
+    }
+  }
+
+  @Override
+  public DataCenterCommandResponseProto handleDataCenterCommand(
+      DataCenterCommandRequestProto requestProto) throws IOException {
+    final DataCenterManager dataCenterManager = scm.getDataCenterManager();
+    final DataCenterCommandResponseProto.Builder responseBuilder =
+        DataCenterCommandResponseProto.newBuilder().setType(requestProto.getType());
+    final SCMAction action;
+    final boolean isRead;
+    switch (requestProto.getType()) {
+    case GET_HOST_MAP:
+      action = SCMAction.GET_DATA_CENTER_HOST_MAP;
+      isRead = true;
+      break;
+    case SET_HOST_MAP:
+      action = SCMAction.SET_DATA_CENTER_HOST_MAP;
+      isRead = false;
+      break;
+    case GET_SHADOW:
+      action = SCMAction.GET_SHADOW_DATA_CENTER;
+      isRead = true;
+      break;
+    case SET_SHADOW:
+      action = SCMAction.SET_SHADOW_DATA_CENTER;
+      isRead = false;
+      break;
+    case CLEAR_AUTO_SHADOW:
+      action = SCMAction.CLEAR_AUTO_SHADOW_DATA_CENTER;
+      isRead = false;
+      break;
+    default:
+      throw new IllegalArgumentException("Unexpected DataCenter command type " + requestProto.getType());
+    }
+
+    try {
+      getScm().checkAdminAccess(getRemoteUser(), isRead);
+      switch (requestProto.getType()) {
+      case GET_HOST_MAP:
+        responseBuilder.setGetHostMapResponse(genGetHostMapResponseProto(dataCenterManager.getHostMap()));
+        break;
+      case SET_HOST_MAP:
+        dataCenterManager.setHostMap(getHostMap(requestProto.getSetHostMapRequest()));
+        responseBuilder.setSetHostMapResponse(DataCenterSetHostMapResponseProto.newBuilder());
+        break;
+      case GET_SHADOW:
+        DataCenterManager.ShadowState shadowState = dataCenterManager.getShadowState();
+        responseBuilder.setGetShadowResponse(genGetShadowResponseProto(shadowState.getManualShadow(),
+            shadowState.getAutoShadow(), shadowState.getEffectiveShadow()));
+        break;
+      case SET_SHADOW:
+        int closedPipelineCount = dataCenterManager.setShadow(getShadow(requestProto.getSetShadowRequest()));
+        responseBuilder.setSetShadowResponse(
+            DataCenterSetShadowResponseProto.newBuilder().setClosedPipelineCount(closedPipelineCount));
+        break;
+      case CLEAR_AUTO_SHADOW:
+        boolean cleared = dataCenterManager.clearAutoShadow(requestProto.getClearAutoShadowRequest().getDataCenter());
+        responseBuilder.setClearAutoShadowResponse(
+            DataCenterClearAutoShadowResponseProto.newBuilder().setCleared(cleared));
+        break;
+      default:
+        throw new IllegalStateException("Unexpected DataCenter command type " + requestProto.getType());
+      }
+    } catch (TimeoutException e) {
+      logDataCenterCommandFailure(action, isRead, e);
+      throw new SCMException("Timed out handling DataCenter command " + requestProto.getType(),
+          ResultCodes.INTERNAL_ERROR);
+    } catch (IOException | RuntimeException e) {
+      logDataCenterCommandFailure(action, isRead, e);
+      throw e;
+    }
+    if (isRead) {
+      AUDIT.logReadSuccess(buildAuditMessageForSuccess(action, null));
+    } else {
+      AUDIT.logWriteSuccess(buildAuditMessageForSuccess(action, null));
+    }
+    return responseBuilder.build();
+  }
+
+  private void logDataCenterCommandFailure(SCMAction action, boolean isRead, Exception e) {
+    if (isRead) {
+      AUDIT.logReadFailure(buildAuditMessageForFailure(action, null, e));
+    } else {
+      AUDIT.logWriteFailure(buildAuditMessageForFailure(action, null, e));
+    }
+  }
+
+  @Override
+  public GetDRReportResponseProto getDRReport(int topN, int staleReplicaLimit, int sampleLimit, String filter,
+      List<String> lifecycleStates) throws IOException {
+    final Map<String, String> auditMap = new HashMap<>();
+    auditMap.put("topN", String.valueOf(topN));
+    auditMap.put("filter", filter);
+    return executeDRCommand(SCMAction.GET_DR_REPORT, true, auditMap, () -> {
+      validateDRAdminResultLimit("Top N", topN, 0);
+      validateDRAdminResultLimit("Stale replica limit", staleReplicaLimit, 0);
+      validateDRAdminResultLimit("Sample limit", sampleLimit, 0);
+      final SCMDRReport report = scm.getScmDRReplicationManager()
+          .getReport(topN, staleReplicaLimit, sampleLimit, Time.now(), reportFilter(filter),
+              lifecycleStates.stream()
+                  .map(SCMClientProtocolServer::lifecycleState)
+                  .filter(Optional::isPresent)
+                  .map(Optional::get)
+                  .collect(Collectors.toSet()));
+      return toDRReportResponse(report, null);
+    });
+  }
+
+  @Override
+  public GetDRReportResponseProto getDRReport(long containerID) throws IOException {
+    return executeDRCommand(SCMAction.GET_DR_REPORT, true,
+        Collections.singletonMap("containerID", String.valueOf(containerID)),
+        () -> toDRReportResponse(scm.getScmDRReplicationManager().getReport(containerID), containerID));
+  }
+
+  @Override
+  public GetDRAssignmentResponseProto getDRAssignment(long containerID) throws IOException {
+    return executeDRCommand(SCMAction.GET_DR_ASSIGNMENT, true,
+        Collections.singletonMap("containerID", String.valueOf(containerID)), () -> {
+          final SCMDRReplicationAssignment assignment = scm.getScmDRReplicationManager().getAssignment(containerID);
+          if (assignment == null) {
+            return GetDRAssignmentResponseProto.newBuilder().setFound(false).build();
+          }
+          return toDRAssignmentResponse(assignment);
+        });
+  }
+
+  @Override
+  public ListDRAssignmentsResponseProto listDRAssignments(long startContainerID, int count) throws IOException {
+    final Map<String, String> auditMap = new HashMap<>();
+    auditMap.put("startContainerID", String.valueOf(startContainerID));
+    auditMap.put("count", String.valueOf(count));
+    return executeDRCommand(SCMAction.LIST_DR_ASSIGNMENTS, true, auditMap, () -> {
+      if (startContainerID < 0) {
+        throw new IOException("Container ID cannot be negative.");
+      }
+      validateDRAdminResultLimit("Assignment count", count, 1);
+      final ListDRAssignmentsResponseProto.Builder builder = ListDRAssignmentsResponseProto.newBuilder();
+      for (SCMDRReplicationAssignment assignment :
+          scm.getScmDRReplicationManager().listAssignments(startContainerID, count)) {
+        builder.addAssignments(toDRAssignmentResponse(assignment));
+      }
+      return builder.build();
+    });
+  }
+
+  @Override
+  public SetDRFeatureFlagResponseProto setDRFeatureFlag(boolean enabled) throws IOException {
+    return executeDRCommand(SCMAction.SET_DR_FEATURE_FLAG, false,
+        Collections.singletonMap("enabled", String.valueOf(enabled)), () -> {
+          scm.getScmDRReplicationManager().setDrEnabled(enabled);
+          return SetDRFeatureFlagResponseProto.newBuilder()
+              .setEnabled(scm.getScmDRReplicationManager().isEnabled())
+              .build();
+        });
+  }
+
+  /** Runs a DR admin command after checking the admin access, with audit logging. */
+  private <T> T executeDRCommand(SCMAction action, boolean isRead, Map<String, String> auditMap,
+      CheckedSupplier<T, IOException> command) throws IOException {
+    final T response;
+    try {
+      getScm().checkAdminAccess(getRemoteUser(), isRead);
+      response = command.get();
+    } catch (IOException | RuntimeException e) {
+      if (isRead) {
+        AUDIT.logReadFailure(buildAuditMessageForFailure(action, auditMap, e));
+      } else {
+        AUDIT.logWriteFailure(buildAuditMessageForFailure(action, auditMap, e));
+      }
+      throw e;
+    }
+    if (isRead) {
+      AUDIT.logReadSuccess(buildAuditMessageForSuccess(action, auditMap));
+    } else {
+      AUDIT.logWriteSuccess(buildAuditMessageForSuccess(action, auditMap));
+    }
+    return response;
+  }
+
+  private static void validateDRAdminResultLimit(String name, int limit, int minimum) throws IOException {
+    if (limit < minimum || limit > SCMDRReplicationManager.MAX_DR_ADMIN_RESULT_LIMIT) {
+      throw new IOException(name + " must be between " + minimum + " and " +
+          SCMDRReplicationManager.MAX_DR_ADMIN_RESULT_LIMIT + ".");
+    }
+  }
+
+  private GetDRReportResponseProto toDRReportResponse(SCMDRReport report, Long containerID) {
+    final DRReportProto.Builder reportBuilder = DRReportProto.newBuilder()
+        .setEnabled(report.isEnabled())
+        .setMaxRpoLagMillis(report.getMaxRpoLagMillis())
+        .setWarningCount(report.getWarningCount())
+        .setCriticalCount(report.getCriticalCount())
+        .setProtectedOpenContainerCount(report.getProtectedOpenContainerCount())
+        .setPromotionPendingCount(report.getPromotionPendingCount())
+        .setDeletionPendingCount(report.getDeletionPendingCount())
+        .setOpenCount(report.getOpenCount())
+        .setClosedCatchingUpCount(report.getClosedCatchingUpCount())
+        .setPromotingCount(report.getPromotingCount())
+        .setPromotedCount(report.getPromotedCount())
+        .setFallbackCopyPendingCount(report.getFallbackCopyPendingCount())
+        .setStaleDrReplicaCount(report.getStaleDrReplicaCount())
+        .setDrPipelineLimit(scm.getConfiguration().getInt(SCMDRReplicationConfig.PIPELINE_LIMIT, 0))
+        .setDrPipelineCount(scm.getPipelineManager().getPipelines().stream()
+            .filter(pipeline -> pipeline.isDrEnabled() && !pipeline.isClosed()).count());
+    for (SCMDRReport.Entry entry : report.getTopLaggingContainers()) {
+      reportBuilder.addTopLaggingContainers(toDRReportEntry(entry));
+    }
+    for (SCMDRReport.Entry entry : report.getWarningContainerSample()) {
+      reportBuilder.addWarningContainerSample(toDRReportEntry(entry));
+    }
+    for (SCMDRReport.Entry entry : report.getCriticalContainerSample()) {
+      reportBuilder.addCriticalContainerSample(toDRReportEntry(entry));
+    }
+    for (SCMDRReplicationManager.DRReplicaReport staleReplicaReport : report.getStaleDrReplicas()) {
+      reportBuilder.addStaleDrReplicas(DRStaleReplicaProto.newBuilder()
+          .setContainerID(staleReplicaReport.getContainerID())
+          .setDatanodeUuid(staleReplicaReport.getDatanode().getUuidString())
+          .setDatanode(formatDatanode(staleReplicaReport.getDatanode()))
+          .setState(staleReplicaReport.getState().name())
+          .setSourceBlockCommitSequenceId(staleReplicaReport.getSourceBlockCommitSequenceId())
+          .setDurableBlockCommitSequenceId(staleReplicaReport.getDurableBlockCommitSequenceId())
+          .setDiagnostic(staleReplicaReport.getDiagnostic().name())
+          .setAssignmentEpoch(staleReplicaReport.getAssignmentEpoch())
+          .setObservedTime(staleReplicaReport.getObservedTime()));
+    }
+    final GetDRReportResponseProto.Builder responseBuilder =
+        GetDRReportResponseProto.newBuilder().setReport(reportBuilder);
+    if (containerID != null) {
+      responseBuilder.setContainerID(containerID);
+    }
+    return responseBuilder.build();
+  }
+
+  private static DRReportEntryProto toDRReportEntry(SCMDRReport.Entry entry) {
+    return DRReportEntryProto.newBuilder()
+        .setContainerID(entry.getContainerID())
+        .setRpoLagMillis(entry.getRpoLagMillis())
+        .setDurableBlockCommitSequenceId(entry.getDurableBlockCommitSequenceId())
+        .setSourceBlockCommitSequenceId(entry.getSourceBlockCommitSequenceId())
+        .setRpoState(entry.getRpoState().name())
+        .setOldestUnrecoveredPutBlockTime(entry.getOldestUnrecoveredPutBlockTime())
+        .setLastProgressReportTime(entry.getLastProgressReportTime())
+        .setFailureCode(entry.getFailureCode())
+        .setTarget(entry.getTarget())
+        .setTargetDataCenter(entry.getTargetDataCenter())
+        .setActiveSource(entry.getActiveSource())
+        .setLifecycleState(entry.getLifecycleState())
+        .setAssignmentEpoch(entry.getAssignmentEpoch())
+        .setStateEnterTime(entry.getStateEnterTime())
+        .setMessage(entry.getMessage())
+        .build();
+  }
+
+  private GetDRAssignmentResponseProto toDRAssignmentResponse(SCMDRReplicationAssignment assignment) {
+    final GetDRAssignmentResponseProto.Builder builder = GetDRAssignmentResponseProto.newBuilder()
+        .setFound(true)
+        .setAssignment(toDRAssignmentProto(assignment));
+    final SCMDRProgressCheckpoint checkpoint =
+        scm.getScmDRReplicationManager().getProgressCheckpoint(assignment.getContainerID());
+    if (checkpoint != null && checkpoint.getAssignmentEpoch() == assignment.getAssignmentEpoch()) {
+      builder.setProgressCheckpoint(toDRProgressCheckpointProto(checkpoint));
+    }
+    return builder.build();
+  }
+
+  private DRAssignmentProto toDRAssignmentProto(SCMDRReplicationAssignment assignment) {
+    final DRAssignmentProto.Builder builder = DRAssignmentProto.newBuilder()
+        .setContainerID(assignment.getContainerID())
+        .setAssignmentEpoch(assignment.getAssignmentEpoch())
+        .setTargetDn(assignment.getTargetDn().getProtoBufMessage())
+        .setSourceDataCenter(assignment.getSourceDataCenter())
+        .setTargetDataCenter(assignment.getTargetDataCenter())
+        .setSourceBlockCommitSequenceId(assignment.getSourceBlockCommitSequenceId())
+        .setLifecycleState(assignment.getState().name())
+        .setCreatedTime(assignment.getCreatedTime())
+        .setStateEnterTime(assignment.getStateEnterTime())
+        .setPreviousState(assignment.getPreviousState().name())
+        .setPreviousStateEnterTime(assignment.getPreviousStateEnterTime())
+        .setUpdatedTime(assignment.getUpdatedTime())
+        .setReassignmentCount(assignment.getReassignmentCount());
+    for (DatanodeDetails sourceDn : assignment.getSourceDns()) {
+      builder.addSourceDns(sourceDn.getProtoBufMessage());
+    }
+    return builder.build();
+  }
+
+  private static DRProgressCheckpointProto toDRProgressCheckpointProto(SCMDRProgressCheckpoint checkpoint) {
+    return DRProgressCheckpointProto.newBuilder()
+        .setContainerID(checkpoint.getContainerID())
+        .setAssignmentEpoch(checkpoint.getAssignmentEpoch())
+        .setTargetDatanodeUuid(checkpoint.getTargetDatanodeUuid())
+        .setDurableBlockCommitSequenceId(checkpoint.getDurableBlockCommitSequenceId())
+        .setSourceBlockCommitSequenceId(checkpoint.getSourceBlockCommitSequenceId())
+        .setOldestUnrecoveredPutBlockTime(checkpoint.getOldestUnrecoveredPutBlockTime())
+        .setLastReportReceivedTime(checkpoint.getLastReportReceivedTime())
+        .setCheckpointTime(checkpoint.getCheckpointTime())
+        .setLastDurableUpdateTime(checkpoint.getLastDurableUpdateTime())
+        .setStatus(checkpoint.getStatus().name())
+        .setFailureCode(checkpoint.getFailureCode().name())
+        .setFailureMessage(checkpoint.getFailureMessage())
+        .build();
+  }
+
+  private static String formatDatanode(DatanodeDetails datanode) {
+    final String hostName = datanode.getHostName();
+    return hostName == null || hostName.isEmpty() ? datanode.getUuidString() : hostName;
+  }
+
+  private static SCMDRReplicationManager.ReportFilter reportFilter(String filter) {
+    if (filter == null || filter.isEmpty()) {
+      return SCMDRReplicationManager.ReportFilter.ACTIVE;
+    }
+    try {
+      return SCMDRReplicationManager.ReportFilter.valueOf(filter.toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException ignored) {
+      return SCMDRReplicationManager.ReportFilter.ACTIVE;
+    }
+  }
+
+  private static Optional<SCMDRReplicationAssignment.State> lifecycleState(String state) {
+    if (state == null || state.isEmpty()) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(SCMDRReplicationAssignment.State.valueOf(state.toUpperCase(Locale.ROOT)));
+    } catch (IllegalArgumentException ignored) {
+      return Optional.empty();
     }
   }
 }

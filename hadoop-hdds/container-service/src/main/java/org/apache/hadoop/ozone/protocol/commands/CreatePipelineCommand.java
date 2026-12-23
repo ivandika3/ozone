@@ -45,17 +45,26 @@ public class CreatePipelineCommand
   private final ReplicationType type;
   private final List<DatanodeDetails> nodelist;
   private final List<Integer> priorityList;
+  private final boolean drEnabled;
 
   public CreatePipelineCommand(final PipelineID pipelineID,
       final ReplicationType type, final ReplicationFactor factor,
       final List<DatanodeDetails> datanodeList,
       final DatanodeDetails suggestedLeader) {
+    this(pipelineID, type, factor, datanodeList, suggestedLeader, false);
+  }
+
+  public CreatePipelineCommand(final PipelineID pipelineID,
+      final ReplicationType type, final ReplicationFactor factor,
+      final List<DatanodeDetails> datanodeList,
+      final DatanodeDetails suggestedLeader, final boolean drEnabled) {
     super();
     this.pipelineID = pipelineID;
     this.factor = factor;
     this.type = type;
     this.nodelist = datanodeList;
     this.priorityList = newPriorityList(datanodeList, suggestedLeader);
+    this.drEnabled = drEnabled;
   }
 
   static List<Integer> newPriorityList(List<DatanodeDetails> dns, DatanodeDetails suggestedLeader) {
@@ -82,12 +91,20 @@ public class CreatePipelineCommand
       final ReplicationType type, final ReplicationFactor factor,
       final List<DatanodeDetails> datanodeList,
       final List<Integer> priorityList) {
+    this(cmdId, pipelineID, type, factor, datanodeList, priorityList, false);
+  }
+
+  public CreatePipelineCommand(long cmdId, final PipelineID pipelineID,
+      final ReplicationType type, final ReplicationFactor factor,
+      final List<DatanodeDetails> datanodeList,
+      final List<Integer> priorityList, final boolean drEnabled) {
     super(cmdId);
     this.pipelineID = pipelineID;
     this.factor = factor;
     this.type = type;
     this.nodelist = datanodeList;
     this.priorityList = priorityList;
+    this.drEnabled = drEnabled;
   }
 
   /**
@@ -111,6 +128,7 @@ public class CreatePipelineCommand
             .map(DatanodeDetails::getProtoBufMessage)
             .collect(Collectors.toList()))
         .addAllPriority(priorityList)
+        .setDrEnabled(drEnabled)
         .build();
   }
 
@@ -123,7 +141,8 @@ public class CreatePipelineCommand
         createPipelineProto.getDatanodeList().stream()
             .map(DatanodeDetails::getFromProtoBuf)
             .collect(Collectors.toList()),
-        createPipelineProto.getPriorityList());
+        createPipelineProto.getPriorityList(),
+        createPipelineProto.getDrEnabled());
   }
 
   public PipelineID getPipelineID() {
@@ -146,6 +165,10 @@ public class CreatePipelineCommand
     return factor;
   }
 
+  public boolean isDrEnabled() {
+    return drEnabled;
+  }
+
   @Override
   public String toString() {
     StringBuilder sb = new StringBuilder();
@@ -158,7 +181,8 @@ public class CreatePipelineCommand
         .append(", replicationFactor: ").append(factor)
         .append(", replicationType: ").append(type)
         .append(", nodelist: ").append(nodelist)
-        .append(", priorityList: ").append(priorityList);
+        .append(", priorityList: ").append(priorityList)
+        .append(", drEnabled: ").append(drEnabled);
     return sb.toString();
   }
 }

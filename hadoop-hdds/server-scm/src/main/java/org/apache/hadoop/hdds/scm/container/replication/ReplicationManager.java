@@ -22,17 +22,24 @@ import static org.apache.hadoop.hdds.conf.ConfigTag.OZONE;
 import static org.apache.hadoop.hdds.conf.ConfigTag.SCM;
 import static org.apache.hadoop.hdds.protocol.DatanodeDetails.isDecommission;
 import static org.apache.hadoop.hdds.protocol.DatanodeDetails.isMaintenance;
+import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.NodeOperationalState.DECOMMISSIONED;
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.NodeState.HEALTHY;
+import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationFactor.THREE;
 import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationType.EC;
+import static org.apache.hadoop.hdds.protocol.proto.HddsProtos.ReplicationType.RATIS;
+import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReplicaProto.State.QUASI_CLOSED;
+import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReplicaProto.State.UNHEALTHY;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.protobuf.ByteString;
+import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -44,6 +51,7 @@ import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import org.apache.hadoop.hdds.ComponentVersion;
 import org.apache.hadoop.hdds.HddsConfigKeys;
+import org.apache.hadoop.hdds.client.RatisReplicationConfig;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.conf.Config;
 import org.apache.hadoop.hdds.conf.ConfigGroup;
@@ -57,12 +65,15 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ReplicationCommandPriority;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type;
 import org.apache.hadoop.hdds.scm.PlacementPolicy;
+import org.apache.hadoop.hdds.scm.PlacementPolicyDataCenterAwareUtils;
 import org.apache.hadoop.hdds.scm.container.ContainerID;
 import org.apache.hadoop.hdds.scm.container.ContainerInfo;
 import org.apache.hadoop.hdds.scm.container.ContainerManager;
 import org.apache.hadoop.hdds.scm.container.ContainerNotFoundException;
 import org.apache.hadoop.hdds.scm.container.ContainerReplica;
 import org.apache.hadoop.hdds.scm.container.ReplicationManagerReport;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
+import org.apache.hadoop.hdds.scm.container.placement.algorithms.SCMContainerPlacementDataRecovery;
 import org.apache.hadoop.hdds.scm.container.replication.health.ClosedWithUnhealthyReplicasHandler;
 import org.apache.hadoop.hdds.scm.container.replication.health.ClosingContainerHandler;
 import org.apache.hadoop.hdds.scm.container.replication.health.DeletingContainerHandler;
@@ -80,6 +91,8 @@ import org.apache.hadoop.hdds.scm.container.replication.health.VulnerableUnhealt
 import org.apache.hadoop.hdds.scm.events.SCMEvents;
 import org.apache.hadoop.hdds.scm.ha.SCMContext;
 import org.apache.hadoop.hdds.scm.ha.SCMService;
+import org.apache.hadoop.hdds.scm.net.NetworkTopology;
+import org.apache.hadoop.hdds.scm.net.Node;
 import org.apache.hadoop.hdds.scm.node.DatanodeInfo;
 import org.apache.hadoop.hdds.scm.node.NodeManager;
 import org.apache.hadoop.hdds.scm.node.NodeStatus;
@@ -129,6 +142,7 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
    */
   private final ReplicationServer.ReplicationConfig replicationServerConf;
   private final NodeManager nodeManager;
+  private final boolean drPlacementMetricsEnabled;
 
   /**
    * ReplicationMonitor thread is the one which wakes up at configured
@@ -223,6 +237,27 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
              final Clock clock,
              final ContainerReplicaPendingOps replicaPendingOps)
              throws IOException {
+    this(rmConf, conf, containerManager, ratisContainerPlacement, ecContainerPlacement, eventPublisher, scmContext,
+        nodeManager, clock, replicaPendingOps, null);
+  }
+
+  /**
+   * Same as the other constructor, with the DR replication manager, if any,
+   * to keep the Ratis replication handlers aware of the DR replicas.
+   */
+  @SuppressWarnings("parameternumber")
+  public ReplicationManager(final ReplicationManagerConfiguration rmConf,
+             final ConfigurationSource conf,
+             final ContainerManager containerManager,
+             final PlacementPolicy ratisContainerPlacement,
+             final PlacementPolicy ecContainerPlacement,
+             final EventPublisher eventPublisher,
+             final SCMContext scmContext,
+             final NodeManager nodeManager,
+             final Clock clock,
+             final ContainerReplicaPendingOps replicaPendingOps,
+             @Nullable final SCMDRReplicationManager drReplicationManager)
+             throws IOException {
     this.containerManager = containerManager;
     this.scmContext = scmContext;
     this.rmConf = rmConf;
@@ -244,6 +279,8 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
     this.ratisReplicationCheckHandler =
         new RatisReplicationCheckHandler(ratisContainerPlacement, this);
     this.nodeManager = nodeManager;
+    this.drPlacementMetricsEnabled =
+        ratisContainerPlacement instanceof SCMContainerPlacementDataRecovery;
     this.metrics = ReplicationManagerMetrics.create(this);
 
     ecUnderReplicationHandler = new ECUnderReplicationHandler(
@@ -253,14 +290,14 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
     ecMisReplicationHandler = new ECMisReplicationHandler(ecContainerPlacement,
         conf, this);
     ratisUnderReplicationHandler = new RatisUnderReplicationHandler(
-        ratisContainerPlacement, conf, this);
+        ratisContainerPlacement, conf, this, drReplicationManager);
     ratisOverReplicationHandler =
-        new RatisOverReplicationHandler(ratisContainerPlacement, this);
+        new RatisOverReplicationHandler(ratisContainerPlacement, this, drReplicationManager);
     ratisMisReplicationHandler = new RatisMisReplicationHandler(
-        ratisContainerPlacement, conf, this);
+        ratisContainerPlacement, conf, this, drReplicationManager);
     quasiClosedStuckUnderReplicationHandler =
-        new QuasiClosedStuckUnderReplicationHandler(ratisContainerPlacement, conf, this);
-    quasiClosedStuckOverReplicationHandler = new QuasiClosedStuckOverReplicationHandler(this);
+        new QuasiClosedStuckUnderReplicationHandler(ratisContainerPlacement, conf, this, drReplicationManager);
+    quasiClosedStuckOverReplicationHandler = new QuasiClosedStuckOverReplicationHandler(this, drReplicationManager);
     underReplicatedProcessor =
         new UnderReplicatedProcessor(this, rmConf::getUnderReplicatedInterval);
     overReplicatedProcessor =
@@ -373,6 +410,9 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
         containerManager.getContainers();
     ReplicationManagerReport report = new ReplicationManagerReport(
         rmConf.getContainerSampleLimit());
+    if (drPlacementMetricsEnabled) {
+      report.initPlacementStats();
+    }
     ReplicationQueue newRepQueue = new ReplicationQueue();
     for (ContainerInfo c : containers) {
       if (!shouldRun()) {
@@ -380,6 +420,7 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
       }
       report.increment(c.getState());
       try {
+        recordDrPlacementStats(c, report);
         processContainer(c, newRepQueue, report);
         // TODO - send any commands contained in the health result
       } catch (ContainerNotFoundException e) {
@@ -1031,6 +1072,10 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
     return replicationMonitor.getState() == Thread.State.TIMED_WAITING;
   }
 
+  public boolean isDrPlacementMetricsEnabled() {
+    return drPlacementMetricsEnabled;
+  }
+
   /**
    * ReplicationMonitor thread runnable. This wakes up at configured
    * interval and processes all the containers in the system.
@@ -1130,6 +1175,89 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
   public NodeStatus getNodeStatus(DatanodeDetails datanode)
       throws NodeNotFoundException {
     return nodeManager.getNodeStatus(datanode);
+  }
+
+  private void recordDrPlacementStats(ContainerInfo container,
+      ReplicationManagerReport report) throws ContainerNotFoundException {
+    if (!drPlacementMetricsEnabled) {
+      return;
+    }
+    Set<ContainerReplica> replicas = containerManager.getContainerReplicas(
+            container.containerID());
+    if (!isEligibleForDrPlacementStats(container, replicas)) {
+      return;
+    }
+
+    Set<String> dataCenters = new HashSet<>();
+    NetworkTopology topology = nodeManager.getClusterNetworkTopologyMap();
+    for (ContainerReplica replica : replicas) {
+      if (!isUsableForDrPlacementStats(container, replica)) {
+        continue;
+      }
+      Node dataCenter = getDataCenter(replica.getDatanodeDetails(), topology);
+      if (dataCenter != null) {
+        dataCenters.add(dataCenter.getNetworkFullPath());
+      }
+    }
+
+    ReplicationManagerReport.PlacementState countState;
+    ReplicationManagerReport.PlacementState byteState;
+    if (dataCenters.size() >= 2) {
+      countState =
+          ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED;
+      byteState =
+          ReplicationManagerReport.PlacementState.DR_PLACEMENT_SATISFIED_BYTES;
+    } else {
+      countState =
+          ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED;
+      byteState =
+          ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED_BYTES;
+    }
+    if (countState ==
+        ReplicationManagerReport.PlacementState.DR_PLACEMENT_UNSATISFIED) {
+      report.incrementAndSample(countState, container.containerID(),
+          container.getUsedBytes());
+    } else {
+      report.incrementAndSample(countState, container.containerID());
+    }
+    report.increment(byteState, container.getUsedBytes());
+  }
+
+  private boolean isEligibleForDrPlacementStats(ContainerInfo container, Set<ContainerReplica> replicas) {
+    HddsProtos.LifeCycleState state = container.getState();
+    boolean isClosedOrQuasiClosed = (state == HddsProtos.LifeCycleState.CLOSED ||
+        state == HddsProtos.LifeCycleState.QUASI_CLOSED);
+    // Check the EmptyContainerHandler for two definitions of empty container
+    boolean isContainerEmpty =
+        (!replicas.isEmpty() && replicas.stream().allMatch(ContainerReplica::isEmpty)) ||
+        (container.getNumberOfKeys() == 0 && replicas.isEmpty());
+    boolean isRatisThree =
+        container.getReplicationType() == RATIS &&
+            RatisReplicationConfig.hasFactor(container.getReplicationConfig(), THREE);
+    return isClosedOrQuasiClosed && isRatisThree && !isContainerEmpty;
+  }
+
+  private boolean isUsableForDrPlacementStats(ContainerInfo container,
+      ContainerReplica replica) {
+    if (replica.getState() == UNHEALTHY ||
+        replica.getDatanodeDetails().getPersistedOpState() == DECOMMISSIONED) {
+      return false;
+    }
+    return !(container.getState() == HddsProtos.LifeCycleState.CLOSED &&
+        replica.getState() == QUASI_CLOSED &&
+        container.getSequenceId() != replica.getSequenceId());
+  }
+
+  private Node getDataCenter(DatanodeDetails replicaDn,
+      NetworkTopology topology) {
+    if (topology == null) {
+      return null;
+    }
+    DatanodeDetails datanode =
+        PlacementPolicyDataCenterAwareUtils.getDatanodeDetailsFromNetworkTopology(
+            topology, replicaDn, LOG);
+    return datanode.getAncestor(
+        PlacementPolicyDataCenterAwareUtils.DC_LEVEL_FROM_LEAF);
   }
 
   /**
@@ -1895,4 +2023,3 @@ public class ReplicationManager implements SCMService, ContainerReplicaPendingOp
    */
   private record DatanodeCommandCount(int commandCount, DatanodeDetails datanode) { }
 }
-

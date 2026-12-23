@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
@@ -56,6 +57,7 @@ import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolPro
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.CommandStatus;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.CommandStatusReportsProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerAction;
+import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.ContainerReplicaProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.IncrementalContainerReportProto;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.PipelineAction;
 import org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.PipelineReport;
@@ -230,6 +232,27 @@ public class TestStateContext {
         StateContext.INCREMENTAL_CONTAINER_REPORT_PROTO_NAME);
     expectedReportCount.remove(
         StateContext.CONTAINER_REPORTS_PROTO_NAME);
+  }
+
+  @Test
+  public void testSendIncrementalContainerReport() {
+    DatanodeStateMachine datanodeStateMachine = mock(DatanodeStateMachine.class);
+    StateContext context = new StateContext(new OzoneConfiguration(),
+        DatanodeStates.getInitState(), datanodeStateMachine, "");
+    HostAndPort scm = new HostAndPort("scm", 9001);
+    context.addEndpoint(scm);
+    ContainerReplicaProto report = ContainerReplicaProto.newBuilder()
+        .setContainerID(1)
+        .setState(ContainerReplicaProto.State.CLOSED)
+        .build();
+
+    context.sendIncrementalContainerReport(report);
+
+    List<Message> reports = context.getAllAvailableReports(scm);
+    assertEquals(1, reports.size());
+    IncrementalContainerReportProto incrementalReport = (IncrementalContainerReportProto) reports.get(0);
+    assertEquals(Collections.singletonList(report), incrementalReport.getReportList());
+    verify(datanodeStateMachine).triggerHeartbeat();
   }
 
   @Test

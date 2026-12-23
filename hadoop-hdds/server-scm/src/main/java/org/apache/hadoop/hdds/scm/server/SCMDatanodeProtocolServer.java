@@ -22,6 +22,11 @@ import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProt
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.createPipelineCommand;
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.deleteBlocksCommand;
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.deleteContainerCommand;
+import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.drCleanupSourceDeltasCommand;
+import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.drCleanupStaleTargetContainerCommand;
+import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.drPromoteTargetContainerCommand;
+import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.drStartTargetContainerReplicationCommand;
+import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.drValidateTargetContainerCommand;
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.finalizeNewDatanodeVersionCommand;
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.reconcileContainerCommand;
 import static org.apache.hadoop.hdds.protocol.proto.StorageContainerDatanodeProtocolProtos.SCMCommandProto.Type.reconstructECContainersCommand;
@@ -93,6 +98,11 @@ import org.apache.hadoop.ozone.protocol.StorageContainerDatanodeProtocol;
 import org.apache.hadoop.ozone.protocol.commands.CloseContainerCommand;
 import org.apache.hadoop.ozone.protocol.commands.ClosePipelineCommand;
 import org.apache.hadoop.ozone.protocol.commands.CreatePipelineCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRCleanupSourceDeltasCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRCleanupStaleTargetContainerCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRPromoteTargetContainerCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRStartTargetContainerReplicationCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRValidateTargetContainerCommand;
 import org.apache.hadoop.ozone.protocol.commands.DeleteBlocksCommand;
 import org.apache.hadoop.ozone.protocol.commands.DeleteContainerCommand;
 import org.apache.hadoop.ozone.protocol.commands.FinalizeVersionCommand;
@@ -446,6 +456,36 @@ public class SCMDatanodeProtocolServer implements
           .setCommandType(reconcileContainerCommand)
           .setReconcileContainerCommandProto(
               ((ReconcileContainerCommand)cmd).getProto())
+          .build();
+    case drStartTargetContainerReplicationCommand:
+      return builder
+          .setCommandType(drStartTargetContainerReplicationCommand)
+          .setDrStartTargetContainerReplicationCommandProto(
+              ((DRStartTargetContainerReplicationCommand) cmd).getProto())
+          .build();
+    case drCleanupSourceDeltasCommand:
+      return builder
+          .setCommandType(drCleanupSourceDeltasCommand)
+          .setDrCleanupSourceDeltasCommandProto(
+              ((DRCleanupSourceDeltasCommand) cmd).getProto())
+          .build();
+    case drCleanupStaleTargetContainerCommand:
+      return builder
+          .setCommandType(drCleanupStaleTargetContainerCommand)
+          .setDrCleanupStaleTargetContainerCommandProto(
+              ((DRCleanupStaleTargetContainerCommand) cmd).getProto())
+          .build();
+    case drPromoteTargetContainerCommand:
+      return builder
+          .setCommandType(drPromoteTargetContainerCommand)
+          .setDrPromoteTargetContainerCommandProto(
+              ((DRPromoteTargetContainerCommand) cmd).getProto())
+          .build();
+    case drValidateTargetContainerCommand:
+      return builder
+          .setCommandType(drValidateTargetContainerCommand)
+          .setDrValidateTargetContainerCommandProto(
+              ((DRValidateTargetContainerCommand) cmd).getProto())
           .build();
     default:
       throw new IllegalArgumentException("Scm command " +

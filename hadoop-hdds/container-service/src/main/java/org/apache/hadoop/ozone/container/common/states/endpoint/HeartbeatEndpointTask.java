@@ -68,6 +68,11 @@ import org.apache.hadoop.ozone.container.upgrade.DatanodeVersionManager;
 import org.apache.hadoop.ozone.protocol.commands.CloseContainerCommand;
 import org.apache.hadoop.ozone.protocol.commands.ClosePipelineCommand;
 import org.apache.hadoop.ozone.protocol.commands.CreatePipelineCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRCleanupSourceDeltasCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRCleanupStaleTargetContainerCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRPromoteTargetContainerCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRStartTargetContainerReplicationCommand;
+import org.apache.hadoop.ozone.protocol.commands.DRValidateTargetContainerCommand;
 import org.apache.hadoop.ozone.protocol.commands.DeleteBlocksCommand;
 import org.apache.hadoop.ozone.protocol.commands.DeleteContainerCommand;
 import org.apache.hadoop.ozone.protocol.commands.FinalizeVersionCommand;
@@ -260,6 +265,9 @@ public class HeartbeatEndpointTask
     }
     if (requestBuilder.getIncrementalContainerReportCount() != 0) {
       reports.addAll(requestBuilder.getIncrementalContainerReportList());
+    }
+    if (requestBuilder.getDrContainerReplicationReportsCount() != 0) {
+      reports.addAll(requestBuilder.getDrContainerReplicationReportsList());
     }
     context.putBackReports(reports, rpcEndpoint.getAddress());
   }
@@ -463,6 +471,13 @@ public class HeartbeatEndpointTask
         }
         processCommonCommand(commandResponseProto, reccc);
         break;
+      case drStartTargetContainerReplicationCommand:
+      case drCleanupSourceDeltasCommand:
+      case drCleanupStaleTargetContainerCommand:
+      case drPromoteTargetContainerCommand:
+      case drValidateTargetContainerCommand:
+        processCommonCommand(commandResponseProto, getDRCommand(commandResponseProto));
+        break;
       case deleteContainerCommand:
         DeleteContainerCommand deleteContainerCommand =
             DeleteContainerCommand.getFromProtobuf(
@@ -538,6 +553,47 @@ public class HeartbeatEndpointTask
    *  - any deadline which is relevant to the command
    *  - add to context's queue
    */
+  private static SCMCommand<?> getDRCommand(SCMCommandProto proto) {
+    final SCMCommand<?> command;
+    final long containerID;
+    switch (proto.getCommandType()) {
+    case drStartTargetContainerReplicationCommand:
+      DRStartTargetContainerReplicationCommand start = DRStartTargetContainerReplicationCommand.getFromProtobuf(
+          proto.getDrStartTargetContainerReplicationCommandProto());
+      command = start;
+      containerID = start.getContainerID();
+      break;
+    case drCleanupSourceDeltasCommand:
+      DRCleanupSourceDeltasCommand cleanup =
+          DRCleanupSourceDeltasCommand.getFromProtobuf(proto.getDrCleanupSourceDeltasCommandProto());
+      command = cleanup;
+      containerID = cleanup.getContainerID();
+      break;
+    case drCleanupStaleTargetContainerCommand:
+      DRCleanupStaleTargetContainerCommand staleCleanup =
+          DRCleanupStaleTargetContainerCommand.getFromProtobuf(proto.getDrCleanupStaleTargetContainerCommandProto());
+      command = staleCleanup;
+      containerID = staleCleanup.getContainerID();
+      break;
+    case drPromoteTargetContainerCommand:
+      DRPromoteTargetContainerCommand promote =
+          DRPromoteTargetContainerCommand.getFromProtobuf(proto.getDrPromoteTargetContainerCommandProto());
+      command = promote;
+      containerID = promote.getContainerID();
+      break;
+    case drValidateTargetContainerCommand:
+      DRValidateTargetContainerCommand validate =
+          DRValidateTargetContainerCommand.getFromProtobuf(proto.getDrValidateTargetContainerCommandProto());
+      command = validate;
+      containerID = validate.getContainerID();
+      break;
+    default:
+      throw new IllegalArgumentException("Not a DR command: " + proto.getCommandType());
+    }
+    LOG.debug("Received SCM {} for container {}", proto.getCommandType(), containerID);
+    return command;
+  }
+
   private void processCommonCommand(
       SCMCommandProto response, SCMCommand<?> cmd) {
     if (response.hasTerm()) {

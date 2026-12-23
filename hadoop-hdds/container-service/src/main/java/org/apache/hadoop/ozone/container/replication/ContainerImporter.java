@@ -120,6 +120,9 @@ public class ContainerImporter {
             ContainerProtos.Result.INVALID_ARGUMENT);
       }
       ContainerUtils.verifyContainerFileChecksum(containerData, conf);
+      // An imported container is a normal full copy, not a DR target replica.
+      containerData.setDrReplica(false);
+      containerData.setDrAssignmentEpoch(0L);
       containerData.setVolume(targetVolume);
       // lastDataScanTime should be cleared for an imported container
       containerData.setDataScanTimestamp(null);

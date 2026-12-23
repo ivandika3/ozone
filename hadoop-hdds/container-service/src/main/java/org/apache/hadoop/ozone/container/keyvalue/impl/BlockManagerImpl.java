@@ -17,9 +17,12 @@
 
 package org.apache.hadoop.ozone.container.keyvalue.impl;
 
+import static org.apache.hadoop.hdds.protocol.datanode.proto.ContainerProtos.ContainerDataProto.State.CLOSING;
+import static org.apache.hadoop.hdds.protocol.datanode.proto.ContainerProtos.ContainerDataProto.State.OPEN;
 import static org.apache.hadoop.hdds.protocol.datanode.proto.ContainerProtos.Result.BCSID_MISMATCH;
 import static org.apache.hadoop.hdds.protocol.datanode.proto.ContainerProtos.Result.UNSUPPORTED_REQUEST;
 import static org.apache.hadoop.ozone.OzoneConsts.INCREMENTAL_CHUNK_LIST;
+import static org.apache.hadoop.ozone.OzoneConsts.SCHEMA_V3;
 
 import com.google.common.base.Preconditions;
 import java.io.IOException;
@@ -37,6 +40,7 @@ import org.apache.hadoop.ozone.container.common.helpers.BlockData;
 import org.apache.hadoop.ozone.container.common.impl.ContainerData;
 import org.apache.hadoop.ozone.container.common.interfaces.Container;
 import org.apache.hadoop.ozone.container.common.interfaces.DBHandle;
+import org.apache.hadoop.ozone.container.dr.DRBlockDeltaRecord;
 import org.apache.hadoop.ozone.container.keyvalue.KeyValueContainer;
 import org.apache.hadoop.ozone.container.keyvalue.KeyValueContainerData;
 import org.apache.hadoop.ozone.container.keyvalue.helpers.BlockUtils;
@@ -269,6 +273,15 @@ public class BlockManagerImpl implements BlockManager {
           db.getStore().getMetadataTable().putWithBatch(
               batch, containerData.getBcsIdKey(), bcsId);
         }
+        // Record the DR block delta only after a full block is written, not
+        // for every PutBlock (which is a collection of chunks). This reduces
+        // the block delta overhead in the source-side.
+        // TODO: support DR for incremental chunk lists, which only carry the last chunks of the block.
+        if (bcsId != 0 && endOfBlock && !isPartialChunkList(data) && isDRDeltaRecordingEnabled(containerData)) {
+          db.getStore().getDRBlockDeltaTable().putWithBatch(batch, containerData.getDRBlockDeltaKey(bcsId, localID),
+              new DRBlockDeltaRecord(containerData.getContainerID(), bcsId, localID, data.getSize(),
+                  System.currentTimeMillis(), data.getProtoBufMessage()));
+        }
 
         // Set Bytes used, this bytes used will be updated for every write and
         // only get committed for every put block. In this way, when datanode
@@ -486,6 +499,13 @@ public class BlockManagerImpl implements BlockManager {
       KeyValueContainerData containerData) throws IOException {
     String blockKey = containerData.getBlockKey(blockID.getLocalID());
     return db.getStore().getBlockByID(blockID, blockKey);
+  }
+
+  private static boolean isDRDeltaRecordingEnabled(KeyValueContainerData containerData) {
+    return containerData.hasSchema(SCHEMA_V3)
+        && containerData.isDrEnabled()
+        && !containerData.isDrReplica()
+        && (containerData.getState() == OPEN || containerData.getState() == CLOSING);
   }
 
   private static boolean isPartialChunkList(BlockData data) {

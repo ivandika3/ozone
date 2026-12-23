@@ -29,6 +29,8 @@ import static org.mockito.Mockito.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -38,6 +40,7 @@ import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -97,6 +100,47 @@ public class TestInfoSubCommand {
   @Test
   public void testReplicasIncludedInOutput() throws Exception {
     testReplicaIncludedInOutput(false);
+  }
+
+  @Test
+  public void testDrEnabledIncludedInOutput() throws Exception {
+    cmd = new InfoSubcommand();
+    new CommandLine(cmd).parseArgs("1");
+
+    cmd.execute(scmClient);
+
+    assertThat(outContent.toString(DEFAULT_ENCODING)).contains("DR enabled: true");
+  }
+
+  @Test
+  public void testDrNodesIncludedWhenPipelineHasNoDatanodes() throws Exception {
+    DatanodeDetails drDatanode = datanodes.get(0);
+    Pipeline pipeline = Pipeline.newBuilder()
+        .setState(Pipeline.PipelineState.CLOSED)
+        .setReplicationConfig(RatisReplicationConfig.getInstance(THREE))
+        .setId(PipelineID.randomId())
+        .setNodes(Collections.emptyList())
+        .setDRNodes(Collections.singletonList(drDatanode))
+        .build();
+    ContainerInfo container = new ContainerInfo.Builder()
+        .setContainerID(1)
+        .setSequenceId(1)
+        .setPipelineID(pipeline.getId())
+        .setReplicationConfig(RatisReplicationConfig.getInstance(THREE))
+        .setState(CLOSED)
+        .setDrEnabled(true)
+        .build();
+    when(scmClient.getContainerWithPipeline(anyLong())).thenReturn(new ContainerWithPipeline(container, pipeline));
+
+    cmd = new InfoSubcommand();
+    new CommandLine(cmd).parseArgs("1", "--json");
+    cmd.execute(scmClient);
+
+    JsonNode drNodes = new ObjectMapper().readTree(outContent.toString(DEFAULT_ENCODING))
+        .path("pipeline")
+        .path("drNodes");
+    assertEquals(1, drNodes.size());
+    assertThat(drNodes.get(0).toString()).contains(drDatanode.getUuidString());
   }
 
   @Test
@@ -368,6 +412,7 @@ public class TestInfoSubCommand {
         .setReplicationConfig(RatisReplicationConfig.getInstance(THREE))
         .setNumberOfKeys(1)
         .setState(CLOSED)
+        .setDrEnabled(true)
         .build();
 
     return new ContainerWithPipeline(container, pipeline);

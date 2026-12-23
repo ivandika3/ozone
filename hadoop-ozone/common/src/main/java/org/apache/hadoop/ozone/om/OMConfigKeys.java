@@ -27,6 +27,11 @@ import org.apache.ratis.util.TimeDuration;
  * Ozone Manager Constants.
  */
 public final class OMConfigKeys {
+  /**
+   * DR allocation preference for buckets without an explicit DR override.
+   */
+  public static final String OZONE_OM_DR_DEFAULT_ENABLED = "ozone.om.dr.default.enabled";
+  public static final boolean OZONE_OM_DR_DEFAULT_ENABLED_DEFAULT = false;
   public static final String OZONE_FILESYSTEM_SNAPSHOT_ENABLED_KEY =
       "ozone.filesystem.snapshot.enabled";
   public static final boolean OZONE_FILESYSTEM_SNAPSHOT_ENABLED_DEFAULT = true;

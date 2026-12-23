@@ -49,6 +49,9 @@ import org.apache.hadoop.hdds.scm.container.ContainerReplica;
 import org.apache.hadoop.hdds.scm.container.ReplicationManagerReport;
 import org.apache.hadoop.hdds.scm.container.SimpleMockNodeManager;
 import org.apache.hadoop.hdds.scm.container.SimplifiedContainerHealthStateForReporting;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager.DatanodeAdminDRReason;
+import org.apache.hadoop.hdds.scm.container.dr.SCMDRReplicationManager.DatanodeAdminDRStatus;
 import org.apache.hadoop.hdds.scm.container.replication.RatisContainerReplicaCount;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationManager;
 import org.apache.hadoop.hdds.scm.container.replication.ReplicationTestUtil;
@@ -218,6 +221,43 @@ public class TestDatanodeAdminMonitor {
                     IN_SERVICE,
                     IN_SERVICE);
 
+    monitor.run();
+
+    assertEquals(0, monitor.getTrackedNodeCount());
+    assertEquals(HddsProtos.NodeOperationalState.DECOMMISSIONED,
+        nodeManager.getNodeStatus(dn1).getOperationalState());
+  }
+
+  @Test
+  public void testDecommissionNodeWaitsForDR() throws Exception {
+    DatanodeDetails dn1 = MockDatanodeDetails.randomDatanodeDetails();
+    nodeManager.register(dn1,
+        NodeStatus.valueOf(HddsProtos.NodeOperationalState.DECOMMISSIONING,
+            HddsProtos.NodeState.HEALTHY));
+    nodeManager.setContainers(dn1, generateContainers(1));
+    DatanodeAdminMonitorTestUtil.mockGetContainerReplicaCount(repManager, false,
+        HddsProtos.LifeCycleState.CLOSED, IN_SERVICE, IN_SERVICE, IN_SERVICE);
+    SCMDRReplicationManager drReplicationManager = mock(SCMDRReplicationManager.class);
+    when(drReplicationManager.checkAdminTransitionAllowed(dn1)).thenReturn(
+        new DatanodeAdminDRStatus.Builder()
+            .add(ContainerID.valueOf(1L), DatanodeAdminDRReason.ACTIVE_DR_REPLICATION)
+            .build());
+    NodeDecommissionMetrics metrics = NodeDecommissionMetrics.create();
+    monitor = new DatanodeAdminMonitorImpl(new OzoneConfiguration(), eventQueue, nodeManager, repManager,
+        drReplicationManager);
+    monitor.setMetrics(metrics);
+
+    monitor.startMonitoring(dn1);
+    monitor.run();
+
+    assertEquals(1, monitor.getTrackedNodeCount());
+    assertEquals(HddsProtos.NodeOperationalState.DECOMMISSIONING,
+        nodeManager.getNodeStatus(dn1).getOperationalState());
+    assertEquals(1L, metrics.getContainersWaitingForDRTotal());
+    assertEquals(1L, metrics.getWaitingForDRByHost(dn1.getHostName()));
+
+    // Once DR no longer depends on the node, the decommission completes.
+    when(drReplicationManager.checkAdminTransitionAllowed(dn1)).thenReturn(DatanodeAdminDRStatus.allowed());
     monitor.run();
 
     assertEquals(0, monitor.getTrackedNodeCount());

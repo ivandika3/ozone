@@ -21,6 +21,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
+import org.apache.hadoop.hdds.client.CallerContext;
 import org.apache.hadoop.hdds.client.ReplicationConfig;
 import org.apache.hadoop.hdds.protocol.DatanodeDetails;
 import org.apache.hadoop.hdds.protocol.proto.HddsProtos;
@@ -98,9 +99,63 @@ public interface ScmBlockLocationProtocol extends Closeable {
    * @return allocated block accessing info (key, pipeline).
    * @throws IOException
    */
+  default List<AllocatedBlock> allocateBlock(long size, int numBlocks,
+      ReplicationConfig replicationConfig, String owner,
+      ExcludeList excludeList, String clientMachine) throws IOException {
+    return allocateBlock(size, numBlocks, replicationConfig, owner, excludeList, clientMachine, null);
+  }
+
+  /**
+   * Asks SCM where a block should be allocated. SCM responds with the
+   * set of datanodes that should be used creating this block, sorted
+   * based on the client address.
+   *
+   * @param size              - size of the block.
+   * @param numBlocks         - number of blocks.
+   * @param replicationConfig - replicationConfiguration
+   * @param owner             - service owner of the new block
+   * @param excludeList       List of datanodes/containers to exclude during
+   *                          block allocation.
+   * @param clientMachine client address, depends, can be hostname or
+   *                      ipaddress.
+   * @param callerContext information of the original client, used by SCM
+   *                      to choose a pipeline close to the client.
+   * @return allocated block accessing info (key, pipeline).
+   * @throws IOException
+   */
+  default List<AllocatedBlock> allocateBlock(long size, int numBlocks,
+      ReplicationConfig replicationConfig, String owner,
+      ExcludeList excludeList, String clientMachine, CallerContext callerContext) throws IOException {
+    return allocateBlock(size, numBlocks, replicationConfig, owner, excludeList, clientMachine, callerContext, false);
+  }
+
+  /**
+   * Asks SCM where a block should be allocated. SCM responds with the
+   * set of datanodes that should be used creating this block, sorted
+   * based on the client address.
+   *
+   * @param size              - size of the block.
+   * @param numBlocks         - number of blocks.
+   * @param replicationConfig - replicationConfiguration
+   * @param owner             - service owner of the new block
+   * @param excludeList       List of datanodes/containers to exclude during
+   *                          block allocation.
+   * @param clientMachine client address, depends, can be hostname or
+   *                      ipaddress.
+   * @param callerContext information of the original client, used by SCM
+   *                      to choose a pipeline close to the client.
+   * @param drEnabled whether the block should be allocated in a container
+   *                  replicated to the DR data center. SCM honours it only
+   *                  when cluster DR is enabled and the replication is
+   *                  RATIS/THREE.
+   * @return allocated block accessing info (key, pipeline).
+   * @throws IOException
+   */
+  @SuppressWarnings("checkstyle:ParameterNumber")
   List<AllocatedBlock> allocateBlock(long size, int numBlocks,
       ReplicationConfig replicationConfig, String owner,
-      ExcludeList excludeList, String clientMachine) throws IOException;
+      ExcludeList excludeList, String clientMachine, CallerContext callerContext, boolean drEnabled)
+      throws IOException;
 
   /**
    * Delete blocks for a set of object keys.

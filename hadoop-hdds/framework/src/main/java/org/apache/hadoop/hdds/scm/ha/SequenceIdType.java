@@ -41,6 +41,12 @@ public enum SequenceIdType {
   containerId,
 
   /**
+   * Fenced epoch of the SCM DR replication assignments.
+   * The first byte of the name must differ from the other types.
+   */
+  DrAssignmentEpoch,
+
+  /**
    * Certificate ID for all services, including root certificates.
    */
   CertificateId,
